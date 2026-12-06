@@ -1,0 +1,32 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'fr.seb.pixeb'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'fr.seb.pixeb'
+        minSdk 26
+        targetSdk 35
+        // CarXride : v1.00 à la première build, puis +0.01 à chaque nouvelle version.
+        // Le code interne commence à 101 pour passer devant les anciennes builds Pixeb (≤ 31).
+        def run = Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+        versionCode 100 + run
+        versionName String.format('%d.%02d', 1 + (int) ((run - 1) / 100), (run - 1) % 100)
+    }
+
+    signingConfigs { pixeb { storeFile file('pixeb.keystore'); storePassword 'pixeb123'; keyAlias 'pixeb'; keyPassword 'pixeb123' } }; buildTypes {
+        release {
+            minifyEnabled false
+            // Signé avec la clé de debug pour pouvoir l'installer directement
+            signingConfig signingConfigs.pixeb
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
