@@ -19,7 +19,11 @@ jobs:
       - name: Clé de signature
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
-        run: echo "$KEYSTORE_B64" | base64 -d > app/pixeb.keystore
+        run: |
+          # Ignore les espaces, retours à la ligne ou caractères invisibles ajoutés au collage
+          printf '%s' "$KEYSTORE_B64" | tr -cd 'A-Za-z0-9+/=' | base64 -d > app/pixeb.keystore
+          echo "Longueur du secret nettoyé : $(printf '%s' "$KEYSTORE_B64" | tr -cd 'A-Za-z0-9+/=' | wc -c) (attendu 3400)"
+          echo "Empreinte de la clé : $(sha256sum app/pixeb.keystore | cut -c1-16)"
       - name: Certificat Android Auto et lecteur video
         run: |
           python3 getcert.py /tmp/hu_cert.pem /tmp/hu_key.pem
