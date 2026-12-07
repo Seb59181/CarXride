@@ -76,8 +76,6 @@ public class PixebService extends Service implements AaLink.Listener {
         CarWidget.update(this);
         totalMs = sp.getLong("total_ms", 0);
         new Thread(this::serve, "pixeb-http").start();
-        if (sp.getBoolean("hotspot_auto", false) && !hotspotOn())
-            new Thread(() -> Hotspot.set(this, true), "carx-hotspot-on").start();
         if (sp.getBoolean("vpn", true)) PixebVpn.start(this);
         new Thread(this::timer, "carx-timer").start();
         new Thread(this::watchHotspot, "pixeb-hotspot").start();
@@ -649,11 +647,6 @@ public class PixebService extends Service implements AaLink.Listener {
     @Override
     public void onDestroy() {
         running = false;
-        android.content.SharedPreferences hs = getSharedPreferences("pixeb", MODE_PRIVATE);
-        if (hs.getBoolean("hotspot_auto", false) && hs.getBoolean("hotspot_off", true) && hotspotOn()) {
-            final android.content.Context app = getApplicationContext();
-            new Thread(() -> Hotspot.set(app, false), "carx-hotspot-off").start();
-        }
         saveTotal();
         saveHistory();
         sessionMs = 0;

@@ -89,7 +89,7 @@ public class MainActivity extends Activity {
     private final LinearLayout[] resBtns = new LinearLayout[4];
     private TextView battState, carName1, carName2, scaleTxt, sessSet, totalSet, codeTxt, histTxt;
     private final LinearLayout[] drvBtns = new LinearLayout[2];
-    private TextView addrLabel, vpnState, shzState, shzBtn;
+    private TextView addrLabel, vpnState;
     private android.animation.ObjectAnimator blink;
     private LinearLayout perms;
 
@@ -278,10 +278,7 @@ public class MainActivity extends Activity {
         LinearLayout top = hrow();
         hotBox = vcol(); hotIcon = new TextView(this); hotDot = new TextView(this); hotSub = new TextView(this);
         fillTile(hotBox, hotIcon, "📶", hotDot, "Partage de connexion", hotSub);
-        hotBox.setOnClickListener(v -> {
-            if (Hotspot.permitted()) shizukuAction(); else openTether();
-        });
-        hotBox.setOnLongClickListener(v -> { openTether(); return true; });
+        hotBox.setOnClickListener(v -> openTether());
         aaBox = vcol(); aaIcon = new TextView(this); aaDot = new TextView(this); aaSub = new TextView(this);
         fillTile(aaBox, aaIcon, "▲", aaDot, "Android Auto", aaSub);
         aaBox.setOnClickListener(v -> openAndroidAuto());
@@ -609,24 +606,6 @@ public class MainActivity extends Activity {
                 "N'arrêter que si le Bluetooth ET le Wi-Fi de la voiture sont perdus (évite les micro-coupures)", "stop_both");
         updateCarNames();
 
-        // 4a. Partage de connexion automatique (Shizuku)
-        LinearLayout hz = card(col);
-        hz.addView(section("Partage de connexion automatique"));
-        shzState = text("", 12, MUTE, false);
-        shzState.setPadding(0, dp(6), 0, dp(10));
-        hz.addView(shzState);
-        LinearLayout hz1 = vcol();
-        hz.addView(hz1);
-        switchRow(hz1, "Allumer au démarrage de CarXride",
-                "Avec Shizuku, CarXride allume lui-même le partage de connexion (au Bluetooth de la voiture, au widget…)", "hotspot_auto", false);
-        LinearLayout hz2 = vcol();
-        hz2.setPadding(0, dp(12), 0, dp(12));
-        hz.addView(hz2);
-        switchRow(hz2, "L'éteindre à l'arrêt de CarXride",
-                "Économise la batterie quand tu quittes la voiture", "hotspot_off");
-        shzBtn = smallAction("", v -> shizukuAction());
-        hz.addView(shzBtn, new LinearLayout.LayoutParams(-2, -2));
-
         // 4b. VPN
         LinearLayout vp = card(col);
         LinearLayout vt2 = hrow();
@@ -860,45 +839,6 @@ public class MainActivity extends Activity {
                 : "7 derniers jours : " + dur(week) + "\n\n" + b.toString().trim());
     }
 
-    private void updateShizuku() {
-        if (shzState == null) return;
-        String st = Hotspot.state(this);
-        boolean ready = st.equals("Prêt");
-        shzState.setText("● Shizuku : " + st);
-        shzState.setTextColor(ready ? GREEN_T : Color.parseColor("#FBBF24"));
-        shzBtn.setText(!Hotspot.installed(this) ? "Télécharger Shizuku"
-                : !Hotspot.running() ? "Ouvrir Shizuku"
-                : !Hotspot.permitted() ? "Autoriser CarXride dans Shizuku"
-                : PixebService.hotspotOn() ? "Tester : éteindre le partage" : "Tester : allumer le partage");
-    }
-
-    private void shizukuAction() {
-        if (!Hotspot.installed(this)) {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Hotspot.SHIZUKU_PKG)));
-            } catch (Exception e) {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + Hotspot.SHIZUKU_PKG)));
-            }
-        } else if (!Hotspot.running()) {
-            Intent i = getPackageManager().getLaunchIntentForPackage(Hotspot.SHIZUKU_PKG);
-            if (i != null) startActivity(i);
-        } else if (!Hotspot.permitted()) {
-            Hotspot.requestPermission();
-            h.postDelayed(this::updateShizuku, 1500);
-        } else {
-            boolean on = !PixebService.hotspotOn();
-            toast(on ? "Allumage du partage de connexion…" : "Arrêt du partage de connexion…");
-            new Thread(() -> {
-                boolean ok = Hotspot.set(this, on);
-                h.post(() -> {
-                    toast(ok ? (on ? "Partage de connexion allumé" : "Partage de connexion éteint")
-                            : "Échec : regarde le journal (Log)");
-                    h.postDelayed(this::updateShizuku, 1500);
-                });
-            }, "carx-hotspot-test").start();
-        }
-    }
-
     static String dur(long ms) {
         long s = ms / 1000, h = s / 3600, m = (s % 3600) / 60;
         if (h > 0) return h + " h " + String.format(Locale.FRANCE, "%02d", m) + " min";
@@ -959,7 +899,6 @@ public class MainActivity extends Activity {
         if (battState != null) battState.setText(batteryFree()
                 ? "CarXride n'est pas restreint ✓" : "Restreint : CarXride peut être coupé en route");
         updateHistory();
-        updateShizuku();
         if (perms == null) return;
         perms.removeAllViews();
         permRow("Microphone", granted(Manifest.permission.RECORD_AUDIO),
