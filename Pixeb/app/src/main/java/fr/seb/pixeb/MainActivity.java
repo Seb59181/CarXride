@@ -961,8 +961,17 @@ public class MainActivity extends Activity {
 
     private void toggleService() {
         if (PixebService.running) {
-            stopService(new Intent(this, PixebService.class));
-            toast("CarXride arrêté");
+            new AlertDialog.Builder(this)
+                    .setTitle("Se déconnecter ?")
+                    .setMessage("Android Auto va s'arrêter sur l'écran de la voiture.")
+                    .setPositiveButton("Se déconnecter", (d, w) -> {
+                        stopService(new Intent(this, PixebService.class));
+                        toast("CarXride arrêté");
+                        h.postDelayed(this::refresh, 300);
+                    })
+                    .setNegativeButton("Annuler", null)
+                    .show();
+            return;
         } else {
             if (!PixebService.hotspotOn()) toast("Pense à activer le partage de connexion");
             start();

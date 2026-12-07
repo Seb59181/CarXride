@@ -87,7 +87,7 @@ final class AaLink implements Runnable {
         String t = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRANCE).format(new java.util.Date());
         synchronized (LOG) {
             LOG.addLast(t + "  " + s);
-            while (LOG.size() > 40) LOG.removeFirst();
+            while (LOG.size() > 400) LOG.removeFirst();
         }
     }
 
@@ -242,8 +242,12 @@ final class AaLink implements Runnable {
 
     private void handle(Msg m) throws Exception {
         byte[] d = m.data;
-        if (!((m.ch == CH_VIDEO || m.ch == CH_SPEECH || m.ch == CH_SYSAUDIO || m.ch == CH_MEDIA) && m.type < 2) && !(m.ch == CH_CTRL && m.type == 12))
-            step("reçu canal " + m.ch + " message 0x" + Integer.toHexString(m.type) + " [" + hex(d, 12) + "]");
+        // Messages répétitifs non journalisés : vidéo/son, pings, état du lecteur de musique (canal 9)
+        boolean noisy = ((m.ch == CH_VIDEO || m.ch == CH_SPEECH || m.ch == CH_SYSAUDIO || m.ch == CH_MEDIA) && m.type < 2)
+                || (m.ch == CH_CTRL && (m.type == 11 || m.type == 12))
+                || (m.ch == CH_PLAYBACK && m.type >= 0x8000);
+        if (noisy) stage = "reçu canal " + m.ch + " message 0x" + Integer.toHexString(m.type);
+        else step("reçu canal " + m.ch + " message 0x" + Integer.toHexString(m.type) + " [" + hex(d, 12) + "]");
         boolean control = m.ch == CH_CTRL || (m.flags & 4) != 0;
         if (control) {
             switch (m.type) {
