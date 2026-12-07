@@ -973,7 +973,7 @@ public class MainActivity extends Activity {
         String addr = PixebVpn.up ? PixebVpn.VIP + ":" + PixebService.PORT : firstIp();
         carAddr.setText(addr.isEmpty() ? "—" : addr);
 
-        carView.setState(run && aa && PixebService.clients > 0 ? 2 : (run || (hot && serverUp)) ? 1 : 0);
+        carView.setState(run && aa ? (PixebService.clients > 0 ? 3 : 2) : (run || (hot && serverUp)) ? 1 : 0);
 
         int pillColor;
         String pillLabel;

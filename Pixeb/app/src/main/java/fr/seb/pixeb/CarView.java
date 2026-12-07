@@ -17,7 +17,8 @@ import android.view.View;
  * Voiture vue de dessus (avant en haut).
  * État 0 : rien d'activé → grise et éteinte.
  * État 1 : prêt → couleurs normales.
- * État 2 : connecté → écran central allumé, phares et feux arrière allumés.
+ * État 2 : relié à Android Auto → écran central allumé.
+ * État 3 : le navigateur de la voiture affiche l'image → écran, phares et feux arrière allumés.
  */
 public class CarView extends View {
 
@@ -30,9 +31,9 @@ public class CarView extends View {
     private long t0 = System.currentTimeMillis();
 
     // Positions relatives à l'image (0..1)
-    private static final float[][] HEAD = {{0.16f, 0.085f}, {0.84f, 0.085f}};
-    private static final float[][] TAIL = {{0.18f, 0.955f}, {0.82f, 0.955f}};
-    private static final float[] SCREEN = {0.49f, 0.375f};
+    private static final float[][] HEAD = {{0.17f, 0.08f}, {0.83f, 0.08f}};
+    private static final float[][] TAIL = {{0.17f, 0.955f}, {0.83f, 0.955f}};
+    private static final float[] SCREEN = {0.50f, 0.377f};
 
     public CarView(Context c) {
         super(c);
@@ -51,7 +52,7 @@ public class CarView extends View {
 
     public void setState(int s) {
         if (s == state) return;
-        if (s == 2 && state != 2) t0 = System.currentTimeMillis();
+        if (s >= 2 && state < 2) t0 = System.currentTimeMillis();
         state = s;
         img.setColorFilter(s == 0 ? grey : null);
         invalidate();
@@ -65,15 +66,19 @@ public class CarView extends View {
         float bw = car.getWidth() * sc, bh = car.getHeight() * sc;
         dst.set((w - bw) / 2, (h - bh) / 2, (w + bw) / 2, (h + bh) / 2);
 
-        if (state == 2) {
+        if (state == 3) {
             // faisceaux des phares devant la voiture
             for (float[] p : HEAD) spot(c, p, bw * 0.30f, Color.argb(70, 180, 230, 255), 0, -bw * 0.18f);
         }
         c.drawBitmap(car, null, dst, img);
-        if (state != 2) return;
+        if (state < 2) return;
 
         float k = (float) ((System.currentTimeMillis() - t0) % 2400) / 2400f;
         float pulse = 0.75f + 0.25f * (float) Math.sin(k * Math.PI * 2);
+        spot(c, SCREEN, bw * 0.16f * pulse, Color.argb((int) (200 * pulse), 34, 211, 238), 0, 0);
+        spot(c, SCREEN, bw * 0.05f, Color.argb(255, 200, 250, 255), 0, 0);
+        postInvalidateOnAnimation();
+        if (state < 3) return;
         for (float[] p : HEAD) {
             spot(c, p, bw * 0.12f, Color.argb(230, 235, 248, 255), 0, 0);
             spot(c, p, bw * 0.05f, Color.argb(255, 255, 255, 255), 0, 0);
@@ -82,9 +87,6 @@ public class CarView extends View {
             spot(c, p, bw * 0.12f, Color.argb(220, 255, 40, 50), 0, 0);
             spot(c, p, bw * 0.045f, Color.argb(255, 255, 120, 120), 0, 0);
         }
-        spot(c, SCREEN, bw * 0.16f * pulse, Color.argb((int) (200 * pulse), 34, 211, 238), 0, 0);
-        spot(c, SCREEN, bw * 0.05f, Color.argb(255, 200, 250, 255), 0, 0);
-        postInvalidateOnAnimation();
     }
 
     private void spot(Canvas c, float[] p, float r, int color, float dx, float dy) {
