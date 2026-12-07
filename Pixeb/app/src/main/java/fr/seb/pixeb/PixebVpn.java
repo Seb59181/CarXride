@@ -29,7 +29,24 @@ public class PixebVpn extends VpnService {
         try { return VpnService.prepare(c) == null; } catch (Exception e) { return false; }
     }
 
+    /** Vrai si un autre VPN (AdGuard…) est actif : Android n'en accepte qu'un, on ne le lui vole pas. */
+    static boolean otherVpn(Context c) {
+        if (up) return false;
+        try {
+            android.net.ConnectivityManager cm = c.getSystemService(android.net.ConnectivityManager.class);
+            for (android.net.Network n : cm.getAllNetworks()) {
+                android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                if (nc != null && nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
     static void start(Context c) {
+        if (otherVpn(c)) {
+            AaLink.log("VPN : un autre VPN est actif (AdGuard…) : adresse du partage de connexion utilisée");
+            return;
+        }
         if (!allowed(c)) { AaLink.log("VPN : autorisation non accordée"); return; }
         try { c.startService(new Intent(c, PixebVpn.class)); } catch (Exception e) { AaLink.log("VPN : " + e.getMessage()); }
     }
