@@ -598,7 +598,7 @@ public class PixebService extends Service implements AaLink.Listener {
         }
     }
 
-    /** Commandes de la page : "t,action,x,y" (toucher) ou "k,code" (touche). */
+    /** Commandes de la page : "t,action,x,y" (toucher) ou "a,largeur,hauteur" (taille de l'écran). */
     private void command(String s) {
         AaLink link = aa;
         if (link == null) return;
@@ -606,16 +606,12 @@ public class PixebService extends Service implements AaLink.Listener {
             String[] p = s.split(",");
             if (p[0].equals("t") && p.length >= 4)
                 link.touch(Integer.parseInt(p[1]), Integer.parseInt(p[2]), Integer.parseInt(p[3]));
-            else if (p[0].equals("k") && p.length >= 2)
-                link.key(Integer.parseInt(p[1]));
-            else if (p[0].equals("s"))
-                broadcastText(statusJson());
             else if (p[0].equals("a") && p.length >= 3)
                 screen(Double.parseDouble(p[1]), Double.parseDouble(p[2]));
         } catch (Exception ignored) { }
     }
 
-    /** Adapte la largeur utile d'Android Auto aux proportions de l'écran de la Tesla. */
+    /** Adapte la largeur utile d'Android Auto aux proportions de l'écran de la voiture. */
     private synchronized void screen(double w, double h) {
         if (w < 100 || h < 100) return;
         int m = (int) Math.round(AaLink.W - AaLink.H * w / h);

@@ -5,25 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>CarXride</title>
 <style>
-:root{--bg:#000;--rail:#15181c;--ink:#f2f4f6;--mute:#8a949d;--blue:#3e8bff;--red:#e82127;--green:#2fbf71}
+:root{--bg:#000;--ink:#f2f4f6;--red:#e82127;--green:#2fbf71}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;background:var(--bg);color:var(--ink);font:18px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
-#app{display:flex;height:100%}
-#rail{width:104px;flex:none;background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:6px}
-#clock{font-size:30px;font-weight:700;letter-spacing:-.5px;margin-bottom:10px}
-.btn{width:80px;height:72px;border-radius:20px;display:flex;align-items:center;justify-content:center;background:transparent;border:0;color:var(--ink);cursor:pointer}
-.btn:active{background:#2a3038}
-.btn svg{width:38px;height:38px;fill:currentColor}
-.btn.call{color:var(--green)}
-.sep{width:56px;height:1px;background:#2a3038;margin:6px 0}
-#grow{flex:1}
-#info{font-size:14px;color:var(--mute);text-align:center;line-height:1.5}
 #dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--red);margin-right:4px;vertical-align:middle}
 #dot.on{background:var(--green)}
-#stage{position:relative;flex:1;background:#000;touch-action:none;overflow:hidden}
+#stage{position:fixed;inset:0;background:#000;touch-action:none;overflow:hidden}
 video{position:absolute;left:0;top:0;background:#000;pointer-events:none}
-#wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:40px}
-#wait{background:radial-gradient(circle at 50% 40%,#13203a 0,#05070c 70%)}
+#wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:40px;background:radial-gradient(circle at 50% 40%,#13203a 0,#05070c 70%)}
 #card{max-width:760px;text-align:center}
 #card img{width:132px;height:132px;border-radius:30px;box-shadow:0 0 60px rgba(6,182,212,.35)}
 #card h1{font-size:40px;margin:22px 0 6px;letter-spacing:-.5px}
@@ -41,8 +30,7 @@ video{position:absolute;left:0;top:0;background:#000;pointer-events:none}
 </style>
 </head>
 <body>
-<div id="app">
-  <main id="stage">
+<main id="stage">
     <video id="v" autoplay muted playsinline></video>
     <button id="fs" title="Plein écran"><svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7zm-2-4h2V7h3V5H5zm12 7h-3v2h5v-5h-2zM14 5v2h3v3h2V5z"/></svg></button>
     <div id="info"><span id="dot"></span><span id="batt"></span></div>
@@ -60,13 +48,12 @@ video{position:absolute;left:0;top:0;background:#000;pointer-events:none}
     </div>
     <div id="q" class="hide"><i id="qd"></i><span id="qt"></span></div>
     <div id="rec" class="hide"><span class="spin"></span>Reconnexion…</div>
-  </main>
-</div>
+</main>
 <script src="/jmuxer.min.js"></script>
 <script>
 (function(){
 let W=1280,H=720;
-// Zone utile d'Android Auto : 1074×720 au centre de l'image 1280×720 (marge de 206 px annoncée)
+// Zone utile d'Android Auto : image W×H moins la marge annoncée (réglée selon l'écran)
 let MX=103,CW=1074,CH=720;
 let lay={sc:1,cx:0,cy:0};
 const v=document.getElementById('v'),stage=document.getElementById('stage'),wait=document.getElementById('wait'),
@@ -129,7 +116,6 @@ function connect(){
 }
 function cmd(s){if(ws&&ws.readyState===1)ws.send(s)}
 
-// Touchers sur la vidéo → Android Auto (coordonnées 1280×720)
 // Recadre la vidéo pour que la zone utile remplisse l'écran
 function layout(){
   const r=stage.getBoundingClientRect();

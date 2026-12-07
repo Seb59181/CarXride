@@ -65,7 +65,6 @@ final class AaLink implements Runnable {
     private final java.util.Map<Integer, Integer> audioSessions = new java.util.HashMap<>();
     private final java.util.Map<Integer, android.media.AudioTrack> tracks = new java.util.HashMap<>();
     /** Touches déclarées : accueil, retour, appel, raccrocher, assistant, médias, flèches. */
-    private static final int[] KEYS = {3, 4, 5, 6, 84, 85, 87, 88, 126, 127, 19, 20, 21, 22, 23};
 
     private final Context ctx;
     private final Listener listener;
@@ -118,21 +117,9 @@ final class AaLink implements Runnable {
         close();
     }
 
-    boolean isReady() { return ready; }
 
     /** Vrai si le « serveur de l'unité principale » d'Android Auto répond (port 5277). */
     static volatile boolean serverUp = false;
-
-    /** Vérifie si le serveur d'Android Auto écoute, sans ouvrir de session (appelé hors du fil principal). */
-    static boolean probe() {
-        try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress("127.0.0.1", 5277), 400);
-            serverUp = true;
-        } catch (Exception e) {
-            serverUp = false;
-        }
-        return serverUp;
-    }
 
     @Override
     public void run() {
@@ -486,17 +473,6 @@ final class AaLink implements Runnable {
             Pb te = new Pb().msg(1, loc).varint(2, 0).varint(3, action);
             Pb ev = new Pb().varint(1, System.nanoTime() / 1000).msg(3, te);
             send(CH_INPUT, false, 0x8001, ev.bytes(), true);
-        } catch (Exception ignored) { }
-    }
-
-    void key(int code) {
-        if (!ready) return;
-        try {
-            for (int down = 1; down >= 0; down--) {
-                Pb b = new Pb().varint(1, code).bool(2, down == 1).varint(3, 0).bool(4, false);
-                Pb ev = new Pb().varint(1, System.nanoTime() / 1000).msg(4, new Pb().msg(1, b));
-                send(CH_INPUT, false, 0x8001, ev.bytes(), true);
-            }
         } catch (Exception ignored) { }
     }
 

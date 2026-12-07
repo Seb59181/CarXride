@@ -19,8 +19,6 @@ public class PixebVpn extends VpnService {
 
     /** Adresse fixe de CarXride (plage réservée à la documentation, jamais utilisée sur internet). */
     public static final String VIP = "198.51.100.77";
-    /** Nom avec « carxdrive » : le service public nip.io renvoie l'adresse écrite dans le nom. */
-    public static final String NAME = "carxdrive." + VIP + ".nip.io";
 
     public static volatile boolean up = false;
     private ParcelFileDescriptor tun;
