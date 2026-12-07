@@ -87,7 +87,7 @@ public class MainActivity extends Activity {
 
     // Paramètres
     private final TextView[] resBtns = new TextView[3];
-    private TextView battState, carName1, carName2, scaleTxt, sessSet, totalSet;
+    private TextView battState, carName1, carName2, scaleTxt, sessSet, totalSet, codeTxt, histTxt;
     private final TextView[] drvBtns = new TextView[2];
     private LinearLayout perms;
 
@@ -304,6 +304,8 @@ public class MainActivity extends Activity {
         carCard.addView(al, alp);
         carAddr = text("", 19, Color.parseColor("#67E8F9"), true);
         carAddr.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        carAddr.setMaxLines(1);
+        carAddr.setAutoSizeTextTypeUniformWithConfiguration(10, 19, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         carAddr.setGravity(Gravity.CENTER);
         carAddr.setPadding(0, dp(4), 0, dp(16));
         carCard.addView(carAddr, new LinearLayout.LayoutParams(-1, -2));
@@ -627,6 +629,30 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Annuler", null).show());
         tc.addView(rz, new LinearLayout.LayoutParams(-2, -2));
 
+        // 4d. Code d'accès
+        LinearLayout ca = card(col);
+        ca.addView(section("Code d'accès"));
+        LinearLayout cin = vcol();
+        cin.setPadding(0, dp(10), 0, 0);
+        ca.addView(cin);
+        switchRow(cin, "Protéger la page par un code",
+                "Seuls les navigateurs qui ont ouvert l'adresse avec le code peuvent voir et toucher l'écran", "code_on");
+        codeTxt = text("", 13, INK, false);
+        codeTxt.setPadding(0, dp(10), 0, dp(10));
+        ca.addView(codeTxt);
+        ca.addView(smallAction("Nouveau code", v -> new AlertDialog.Builder(this)
+                .setMessage("Créer un nouveau code ? Il faudra rouvrir la nouvelle adresse dans la voiture et refaire le favori.")
+                .setPositiveButton("Nouveau code", (d, w) -> { PixebService.newCode(this); refresh(); })
+                .setNegativeButton("Annuler", null).show()), new LinearLayout.LayoutParams(-2, -2));
+
+        // 4e. Historique des trajets
+        LinearLayout hi = card(col);
+        hi.addView(section("Historique des trajets"));
+        histTxt = text("", 13, INK, false);
+        histTxt.setLineSpacing(0, 1.35f);
+        histTxt.setPadding(0, dp(10), 0, 0);
+        hi.addView(histTxt);
+
         // 5. Autorisations
         LinearLayout pc = card(col);
         pc.addView(section("Autorisations"));
@@ -746,6 +772,24 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    private void updateHistory() {
+        if (histTxt == null) return;
+        StringBuilder b = new StringBuilder();
+        long week = 0, weekStart = System.currentTimeMillis() - 7L * 24 * 3600 * 1000;
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(sp.getString("history", "[]"));
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("EEE d MMM  HH:mm", Locale.FRANCE);
+            for (int i = a.length() - 1, n = 0; i >= 0; i--) {
+                org.json.JSONObject o = a.getJSONObject(i);
+                long t = o.getLong("t"), d = o.getLong("d");
+                if (t >= weekStart) week += d;
+                if (n++ < 8) b.append(f.format(new java.util.Date(t))).append("  —  ").append(dur(d)).append('\n');
+            }
+        } catch (Exception ignored) { }
+        histTxt.setText(b.length() == 0 ? "Aucun trajet enregistré pour l'instant."
+                : "7 derniers jours : " + dur(week) + "\n\n" + b.toString().trim());
+    }
+
     static String dur(long ms) {
         long s = ms / 1000, h = s / 3600, m = (s % 3600) / 60;
         if (h > 0) return h + " h " + String.format(Locale.FRANCE, "%02d", m) + " min";
@@ -805,6 +849,7 @@ public class MainActivity extends Activity {
     private void updatePerms() {
         if (battState != null) battState.setText(batteryFree()
                 ? "CarXride n'est pas restreint ✓" : "Restreint : CarXride peut être coupé en route");
+        updateHistory();
         if (perms == null) return;
         perms.removeAllViews();
         permRow("Microphone", granted(Manifest.permission.RECORD_AUDIO),
@@ -826,6 +871,8 @@ public class MainActivity extends Activity {
             } catch (Exception e) { openAppSettings(AA_PKG); }
         });
         permRow("Optimisation batterie", batteryFree(), v -> askBattery());
+        permRow("Localisation approximative (mode nuit)", granted(Manifest.permission.ACCESS_COARSE_LOCATION),
+                v -> askOrOpen(Manifest.permission.ACCESS_COARSE_LOCATION));
         permRow("Affichage par-dessus les apps", Settings.canDrawOverlays(this), v -> {
             try {
                 startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
@@ -958,12 +1005,13 @@ public class MainActivity extends Activity {
         serverUp = run ? (AaLink.serverUp || aa) : AaLink.serverUp;
 
         paintTile(hotBox, hotIcon, hotDot, hotSub, hot, "Actif", "Coupé");
-        paintTile(aaBox, aaIcon, aaDot, aaSub, serverUp,
+        boolean stuck = run && AaLink.stuck();
+        paintTile(aaBox, aaIcon, aaDot, aaSub, serverUp && !stuck,
                 run ? "Serveur démarré" : "Démarré (dernier état)",
-                run ? "Serveur arrêté" : "Vérifié au démarrage");
+                stuck ? "Bloqué : touche pour relancer" : run ? "Serveur arrêté" : "Vérifié au démarrage");
 
         String addr = PixebVpn.up ? PixebVpn.VIP + ":" + PixebService.PORT : firstIp();
-        carAddr.setText(addr.isEmpty() ? "—" : addr);
+        carAddr.setText(addr.isEmpty() ? "—" : PixebService.fullUrl(this, addr).substring(7));
 
         carView.setState(run && aa ? (PixebService.clients > 0 ? 3 : 2) : (run || (hot && serverUp)) ? 1 : 0);
 
@@ -984,7 +1032,7 @@ public class MainActivity extends Activity {
             carPill.setBackground(round(Color.parseColor("#403B82F6"), 18, 1, Color.parseColor("#663B82F6")));
             carTitle.setText("Connexion…");
             carTitle.setTextColor(Color.parseColor("#A5F3FC"));
-            carSub.setText(PixebService.aaStatus.isEmpty() ? "Appuie pour arrêter" : PixebService.aaStatus);
+            carSub.setText(stuck ? AaLink.STUCK : PixebService.aaStatus.isEmpty() ? "Appuie pour arrêter" : PixebService.aaStatus);
             pillColor = Color.parseColor("#FBBF24");
             pillLabel = "Connexion";
         } else {
@@ -1004,9 +1052,13 @@ public class MainActivity extends Activity {
         sessionTime.setText("⏱  Session : " + dur(PixebService.sessionMs));
         sessSet.setText("Session en cours : " + dur(PixebService.sessionMs));
         totalSet.setText("Depuis la première utilisation : " + dur(total));
+        String code = PixebService.accessCode(this);
+        codeTxt.setText(code.isEmpty() ? "Désactivé : tout appareil du partage de connexion peut ouvrir la page."
+                : "Code actuel : " + code + "\nAdresse : " + PixebService.fullUrl(this, PixebVpn.VIP + ":" + PixebService.PORT));
 
+        noticeUrl.setText(PixebService.fullUrl(this, PixebVpn.VIP + ":" + PixebService.PORT));
         String ip = firstIp();
-        noticeOther.setText(ip.isEmpty() ? "" : "Depuis un autre appareil du même réseau : http://" + ip);
+        noticeOther.setText(ip.isEmpty() ? "" : "Sans VPN : " + PixebService.fullUrl(this, ip));
     }
 
     /** Première adresse IPv4 locale (partage de connexion en priorité), avec le port. */

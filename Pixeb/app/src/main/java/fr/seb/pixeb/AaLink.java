@@ -141,12 +141,29 @@ final class AaLink implements Runnable {
                 session();
             } catch (Exception e) {
                 log("ERREUR à l'étape « " + stage + " » : " + e.getClass().getSimpleName() + " " + e.getMessage());
-                if (alive) listener.onStatus(explain(e) + "\n(étape : " + stage + ")", false);
+                if (e instanceof java.net.SocketTimeoutException && "demande de version".equals(stage)) timeouts++;
+                else if (!(e instanceof java.net.SocketException && String.valueOf(e.getMessage()).contains("closed"))) timeouts = 0;
+                if (stuck()) log("Android Auto semble bloqué : redémarre le serveur de l'unité principale");
+                if (alive) listener.onStatus(stuck() ? STUCK : explain(e) + "\n(étape : " + stage + ")", false);
             }
             ready = false;
             close();
             for (int i = 0; i < 30 && alive; i++) sleep(100);
         }
+    }
+
+    /** Nombre de « demande de version » restées sans réponse d'affilée. */
+    static volatile int timeouts = 0;
+    static final String STUCK = "Android Auto est bloqué : dans Android Auto, menu ⋮ → arrête puis redémarre le serveur de l'unité principale.";
+
+    static boolean stuck() { return timeouts >= 3; }
+
+    private volatile boolean sensorsOn = false, night = false;
+
+    private void sendNight(boolean n) throws Exception {
+        night = n;
+        send(CH_SENSOR, false, 0x8003, new byte[]{0x52, 2, 8, (byte) (n ? 1 : 0)}, true);
+        log(n ? "mode nuit" : "mode jour");
     }
 
     private String explain(Exception e) {
@@ -182,6 +199,7 @@ final class AaLink implements Runnable {
         Msg v = read();
         log("réponse version : type " + v.type + " [" + hex(v.data, 16) + "]");
         if (v.type != 2) throw new IllegalStateException("version inattendue " + v.type);
+        timeouts = 0;
 
         // 2. Chiffrement (CarXride = client TLS avec le certificat d'écran de voiture)
         step("chargement du certificat");
@@ -198,10 +216,16 @@ final class AaLink implements Runnable {
 
         // Maintien de connexion : ping toutes les secondes (exigé sur une connexion réseau)
         final Socket mine = sock;
+        sensorsOn = false;
         Thread ping = new Thread(() -> {
+            int n = 0;
             while (alive && sock == mine && !mine.isClosed()) {
                 try {
                     send(CH_CTRL, true, 11, new Pb().varint(1, System.nanoTime() / 1000).bytes(), true);
+                    if (++n % 60 == 0 && sensorsOn) {
+                        boolean nn = Sun.isNight(ctx);
+                        if (nn != night) sendNight(nn);
+                    }
                 } catch (Exception e) {
                     break;
                 }
@@ -315,10 +339,9 @@ final class AaLink implements Runnable {
                 send(CH_SENSOR, false, 0x8002, new byte[]{8, 0}, true);
                 // conduite sans restriction
                 send(CH_SENSOR, false, 0x8003, new byte[]{0x6a, 2, 8, 0}, true);
-                // mode nuit selon l'heure
-                int hr = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-                boolean night = hr < 7 || hr >= 19;
-                send(CH_SENSOR, false, 0x8003, new byte[]{0x52, 2, 8, (byte) (night ? 1 : 0)}, true);
+                // mode nuit selon le lever et le coucher du soleil
+                sensorsOn = true;
+                sendNight(Sun.isNight(ctx));
             }
         }
     }
@@ -333,11 +356,12 @@ final class AaLink implements Runnable {
                 int rate = media ? 48000 : 16000;
                 int chans = media ? android.media.AudioFormat.CHANNEL_OUT_STEREO : android.media.AudioFormat.CHANNEL_OUT_MONO;
                 int usage = media ? android.media.AudioAttributes.USAGE_MEDIA
-                        : (ch == CH_SPEECH ? android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
-                        : android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION);
+                        : android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE;
                 int min = android.media.AudioTrack.getMinBufferSize(rate, chans, android.media.AudioFormat.ENCODING_PCM_16BIT);
                 t = new android.media.AudioTrack.Builder()
-                        .setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(usage).build())
+                        .setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(usage)
+                                .setContentType(media ? android.media.AudioAttributes.CONTENT_TYPE_MUSIC
+                                        : android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
                         .setAudioFormat(new android.media.AudioFormat.Builder()
                                 .setSampleRate(rate).setChannelMask(chans)
                                 .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).build())
