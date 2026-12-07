@@ -31,6 +31,8 @@ video{position:absolute;left:0;top:0;background:#000;pointer-events:none}
 #card ol{display:inline-block;text-align:left;padding-left:26px;color:#94a3b8;font-size:18px;line-height:1.7}
 .spin{display:inline-block;width:18px;height:18px;border:3px solid #22d3ee;border-right-color:transparent;border-radius:50%;animation:r 1s linear infinite;vertical-align:-2px;margin-right:10px}
 @keyframes r{to{transform:rotate(360deg)}}
+#q{position:absolute;left:10px;top:10px;z-index:6;background:rgba(11,15,23,.75);color:#e2e8f0;font:600 14px system-ui,sans-serif;padding:6px 12px;border-radius:14px;display:flex;align-items:center;gap:8px}
+#q i{width:10px;height:10px;border-radius:50%;display:inline-block;background:#10b981}
 #rec{position:absolute;left:50%;top:14px;transform:translateX(-50%);z-index:6;background:rgba(11,15,23,.85);color:#67e8f9;font-size:15px;padding:8px 16px;border-radius:20px}
 #fs{position:absolute;right:8px;top:8px;z-index:5;width:44px;height:44px;border-radius:12px;border:0;background:rgba(0,0,0,.35);color:#fff;opacity:.5}
 #fs svg{width:28px;height:28px;fill:currentColor}
@@ -56,6 +58,7 @@ video{position:absolute;left:0;top:0;background:#000;pointer-events:none}
         </ol>
       </div>
     </div>
+    <div id="q" class="hide"><i id="qd"></i><span id="qt"></span></div>
     <div id="rec" class="hide"><span class="spin"></span>Reconnexion…</div>
   </main>
 </div>
@@ -110,6 +113,7 @@ function connect(){
         const was=connected;connected=!!s.c;
         if(typeof s.w==='number'&&s.w>0){W=s.w;H=s.h;CH=H}
         if(typeof s.m==='number'){MX=s.m/2;CW=W-s.m;layout()}
+        showQ=!!s.q;qEl.classList.toggle('hide',!showQ);
         setMsg(s.s||'');dot.classList.toggle('on',connected);
         batt.textContent=s.b>=0?s.b+' %':'';
         if(!connected&&was){const g=gotVideo;newMux();gotVideo=g}
@@ -117,6 +121,7 @@ function connect(){
       }catch(x){}
       return;
     }
+    frames++;
     if(mux){mux.feed({video:new Uint8Array(e.data)});if(!gotVideo||lostT){gotVideo=true;show()}}
   };
   ws.onclose=function(){connected=false;dot.classList.remove('on');setMsg('Téléphone injoignable… (CarXride démarré ? Wi-Fi du téléphone ?)');show();setTimeout(connect,1500)};
@@ -156,6 +161,23 @@ document.getElementById('fs').addEventListener('pointerdown',function(e){e.stopP
 document.getElementById('fs').addEventListener('click',function(){
   const d=document;if(d.fullscreenElement)d.exitFullscreen();else d.documentElement.requestFullscreen().catch(function(){});
 });
+
+// Indicateur de qualité : images par seconde et retard d'affichage
+const qEl=document.getElementById('q'),qd=document.getElementById('qd'),qt=document.getElementById('qt');
+let showQ=false,frames=0;
+setInterval(function(){
+  const fps=frames;frames=0;
+  if(!showQ)return;
+  let lag=0;if(v.buffered&&v.buffered.length)lag=Math.max(0,Math.round((v.buffered.end(v.buffered.length-1)-v.currentTime)*1000));
+  qt.textContent=fps+' img/s · '+lag+' ms';
+  qd.style.background=(fps>=24&&lag<250)?'#10b981':(fps>=15&&lag<600)?'#fbbf24':'#f43f5e';
+},1000);
+// L'état (dont l'option d'indicateur) est relu régulièrement
+setInterval(function(){
+  fetch('/status'+location.search).then(function(r){return r.json()}).then(function(s){
+    showQ=!!s.q;qEl.classList.toggle('hide',!showQ);batt.textContent=s.b>=0?s.b+' %':'';
+  }).catch(function(){});
+},5000);
 
 // Plein écran automatique au premier toucher (le navigateur exige un geste)
 let autoFs=false;

@@ -66,11 +66,14 @@ public class PixebService extends Service implements AaLink.Listener {
         wake.acquire(12 * 60 * 60 * 1000L);
 
         android.content.SharedPreferences sp = getSharedPreferences("pixeb", MODE_PRIVATE);
+        AaLink.res = "720"; // la résolution automatique repart de Moyenne à chaque démarrage
         loadSettings(this);
         sessionMs = 0;
         sessionStart = System.currentTimeMillis();
         btLostAt = 0;
+        synchronized (slowTimes) { slowTimes.clear(); }
         refreshTile(this);
+        CarWidget.update(this);
         totalMs = sp.getLong("total_ms", 0);
         new Thread(this::serve, "pixeb-http").start();
         if (sp.getBoolean("vpn", true)) PixebVpn.start(this);
@@ -112,10 +115,60 @@ public class PixebService extends Service implements AaLink.Listener {
         return "http://" + hostPort + (code.isEmpty() ? "" : "/?k=" + code);
     }
 
+    /** Résolution automatique : on commence en Moyenne et on descend si le Wi-Fi ne suit pas. */
+    static volatile boolean autoRes = false;
+    private static final java.util.ArrayDeque<Long> slowTimes = new java.util.ArrayDeque<>();
+    private static volatile long lastSlow = 0;
+
+    /** Appelé quand le navigateur n'arrive plus à suivre le débit vidéo. */
+    void slow() {
+        long now = System.currentTimeMillis();
+        if (now - lastSlow < 4000) return;
+        lastSlow = now;
+        AaLink.log("réseau lent vers le navigateur");
+        if (!autoRes || AaLink.res.equals("480")) return;
+        synchronized (slowTimes) {
+            slowTimes.addLast(now);
+            while (!slowTimes.isEmpty() && now - slowTimes.peekFirst() > 60000) slowTimes.removeFirst();
+            if (slowTimes.size() < 3) return;
+            slowTimes.clear();
+        }
+        String next = AaLink.res.equals("1080") ? "720" : "480";
+        AaLink.log("résolution automatique : passage en " + (next.equals("720") ? "Moyenne" : "Basse"));
+        AaLink.applyRes(next);
+        AaLink.margin = getSharedPreferences("pixeb", MODE_PRIVATE)
+                .getInt("margin_" + next, Math.round(206f * AaLink.W / 1280f) & ~1);
+        restartAa();
+    }
+
+    private synchronized void restartAa() {
+        AaLink old = aa;
+        aa = new AaLink(this, this);
+        if (old != null) old.stop();
+        final AaLink next = aa;
+        new Thread(() -> {
+            try { Thread.sleep(1500); } catch (InterruptedException ignored) { }
+            next.run();
+        }, "pixeb-aa").start();
+        broadcastText(statusJson());
+    }
+
+    /** Petite vibration (connexion : une, déconnexion : deux). */
+    void buzz(boolean on) {
+        if (!getSharedPreferences("pixeb", MODE_PRIVATE).getBoolean("haptic", true)) return;
+        try {
+            android.os.Vibrator v = getSystemService(android.os.Vibrator.class);
+            long[] pat = on ? new long[]{0, 60} : new long[]{0, 60, 120, 60};
+            v.vibrate(android.os.VibrationEffect.createWaveform(pat, -1));
+        } catch (Exception ignored) { }
+    }
+
     /** Charge les réglages vidéo enregistrés (résolution, taille, volant, marge). */
     static void loadSettings(android.content.Context c) {
         android.content.SharedPreferences sp = c.getSharedPreferences("pixeb", MODE_PRIVATE);
-        AaLink.applyRes(sp.getString("res", "720"));
+        String r = sp.getString("res", "720");
+        autoRes = "auto".equals(r);
+        AaLink.applyRes(autoRes ? (running ? AaLink.res : "720") : r);
         AaLink.scale = sp.getInt("scale", 120);
         AaLink.driver = sp.getInt("driver", 0);
         AaLink.margin = sp.getInt("margin_" + AaLink.res, Math.round(206f * AaLink.W / 1280f) & ~1);
@@ -264,6 +317,7 @@ public class PixebService extends Service implements AaLink.Listener {
         aaConnected = connected;
         if (!connected) synchronized (vlock) { config = null; gop.clear(); gopBytes = 0; }
         broadcastText(statusJson());
+        CarWidget.update(this);
     }
 
     @Override
@@ -302,8 +356,8 @@ public class PixebService extends Service implements AaLink.Listener {
             BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
             batt = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
         } catch (Exception ignored) { }
-        return String.format(Locale.US, "{\"s\":%s,\"c\":%b,\"b\":%d,\"m\":%d,\"w\":%d,\"h\":%d}",
-                quote(aaStatus), aaConnected, batt, AaLink.margin, AaLink.W, AaLink.H);
+        return String.format(Locale.US, "{\"q\":%b,\"s\":%s,\"c\":%b,\"b\":%d,\"m\":%d,\"w\":%d,\"h\":%d}",
+                getSharedPreferences("pixeb", MODE_PRIVATE).getBoolean("quality", false), quote(aaStatus), aaConnected, batt, AaLink.margin, AaLink.W, AaLink.H);
     }
 
     private static String quote(String s) {
@@ -446,6 +500,8 @@ public class PixebService extends Service implements AaLink.Listener {
             wsClients.add(this);
             clients = wsClients.size();
             AaLink.log("navigateur connecté (" + who + ")");
+            if (clients == 1) buzz(true);
+            CarWidget.update(PixebService.this);
             text(statusJson());
             synchronized (vlock) {
                 if (config != null) video(config);
@@ -465,6 +521,8 @@ public class PixebService extends Service implements AaLink.Listener {
                 queue.offer(new byte[0]);
                 wsClients.remove(this);
                 clients = wsClients.size();
+                if (clients == 0 && running) buzz(false);
+                CarWidget.update(PixebService.this);
                 try { sock.close(); } catch (Exception ignored) { }
             }
         }
@@ -475,6 +533,7 @@ public class PixebService extends Service implements AaLink.Listener {
         private void enqueue(byte[] f) {
             if (!open) return;
             // Écran trop lent : on vide et on repart de la dernière image clé
+            if (queued > 2_000_000) slow();
             if (queued > 8_000_000) {
                 AaLink.log("réseau trop lent vers le navigateur : images sautées");
                 queue.clear();
@@ -565,15 +624,7 @@ public class PixebService extends Service implements AaLink.Listener {
         AaLink.log("écran " + (int) w + "×" + (int) h + " : nouvelle marge " + m + " px, reconnexion");
         AaLink.margin = m;
         getSharedPreferences("pixeb", MODE_PRIVATE).edit().putInt("margin_" + AaLink.res, m).apply();
-        AaLink old = aa;
-        aa = new AaLink(this, this);
-        if (old != null) old.stop();
-        final AaLink next = aa;
-        new Thread(() -> {
-            try { Thread.sleep(1500); } catch (InterruptedException ignored) { }
-            next.run();
-        }, "pixeb-aa").start();
-        broadcastText(statusJson());
+        restartAa();
     }
 
     private static byte[] frame(int op, byte[] p) {
@@ -600,6 +651,7 @@ public class PixebService extends Service implements AaLink.Listener {
         saveHistory();
         sessionMs = 0;
         refreshTile(this);
+        CarWidget.update(this);
         PixebVpn.stop(this);
         aaConnected = false;
         if (aa != null) aa.stop();

@@ -62,9 +62,8 @@ public class MainActivity extends Activity {
     private static final int RED_T = Color.parseColor("#FDA4AF");
 
     private static final String AA_PKG = "com.google.android.projection.gearhead";
-    private static final String[] RES_KEYS = {"480", "720", "1080"};
-    private static final String[] RES_LABELS = {"Basse", "Moyenne", "Haute"};
-    private static final String[] RES_SUBS = {"480p", "720p", "1080p"};
+    private static final String[] RES_KEYS = {"auto", "480", "720", "1080"};
+    private static final String[] RES_LABELS = {"Auto", "Basse", "Moyenne", "Haute"};
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private SharedPreferences sp;
@@ -87,7 +86,7 @@ public class MainActivity extends Activity {
     private TextView noticeUrl, noticeOther;
 
     // Paramètres
-    private final LinearLayout[] resBtns = new LinearLayout[3];
+    private final LinearLayout[] resBtns = new LinearLayout[4];
     private TextView battState, carName1, carName2, scaleTxt, sessSet, totalSet, codeTxt, histTxt;
     private final LinearLayout[] drvBtns = new LinearLayout[2];
     private TextView addrLabel, vpnState;
@@ -102,7 +101,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         sp = getSharedPreferences("pixeb", MODE_PRIVATE);
-        if (!sp.getString("res", "720").matches("480|720|1080")) sp.edit().putString("res", "720").apply();
+        if (!sp.getString("res", "720").matches("auto|480|720|1080")) sp.edit().putString("res", "720").apply();
         PixebService.loadSettings(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(Color.parseColor("#0D121D"));
@@ -496,19 +495,19 @@ public class MainActivity extends Activity {
         LinearLayout res = card(col);
         res.addView(section("Résolution vidéo"));
         LinearLayout seg = hrow();
-        String[] bars = {"▂", "▂▄", "▂▄▆"};
-        for (int i = 0; i < 3; i++) {
+        String[] bars = {"⟳", "▂", "▂▄", "▂▄▆"};
+        for (int i = 0; i < 4; i++) {
             final int k = i;
-            LinearLayout o = option(bars[i], RES_LABELS[i], RES_SUBS[i], v -> setRes(RES_KEYS[k]));
+            LinearLayout o = option(bars[i], RES_LABELS[i], null, v -> setRes(RES_KEYS[k]));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            if (i > 0) lp.leftMargin = dp(8);
+            if (i > 0) lp.leftMargin = dp(6);
             seg.addView(o, lp);
             resBtns[i] = o;
         }
         LinearLayout.LayoutParams sgp = new LinearLayout.LayoutParams(-1, -2);
         sgp.topMargin = dp(10);
         res.addView(seg, sgp);
-        TextView rh = text("Moyenne recommandée. Haute : plus net, mais demande un bon Wi-Fi.", 11, DIM, false);
+        TextView rh = text("Auto : démarre en Moyenne et baisse tout seul si le Wi-Fi ne suit pas. Haute : plus net, demande un bon Wi-Fi.", 11, DIM, false);
         rh.setPadding(0, dp(8), 0, 0);
         res.addView(rh);
 
@@ -537,7 +536,7 @@ public class MainActivity extends Activity {
         LinearLayout dv = card(col);
         dv.addView(section("Position du volant"));
         LinearLayout dseg = hrow();
-        String[][] dl = {{"◧", "Gauche", "Volant à gauche"}, {"◨", "Droite", "Volant à droite"}};
+        String[][] dl = {{"◧", "Gauche", null}, {"◨", "Droite", null}};
         for (int i = 0; i < 2; i++) {
             final int k = i;
             LinearLayout o = option(dl[i][0], dl[i][1], dl[i][2], v -> setDriver(k));
@@ -549,6 +548,23 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams dsp = new LinearLayout.LayoutParams(-1, -2);
         dsp.topMargin = dp(10);
         dv.addView(dseg, dsp);
+
+        // 1d. Options d'affichage
+        LinearLayout op = card(col);
+        op.addView(section("Options"));
+        LinearLayout o1 = vcol();
+        o1.setPadding(0, dp(10), 0, dp(10));
+        op.addView(o1);
+        switchRow(o1, "Indicateur de qualité",
+                "Affiche dans la voiture les images par seconde et le retard, avec une pastille verte, orange ou rouge", "quality", false);
+        View osep = new View(this);
+        osep.setBackgroundColor(BORDER);
+        op.addView(osep, new LinearLayout.LayoutParams(-1, 1));
+        LinearLayout o2 = vcol();
+        o2.setPadding(0, dp(10), 0, 0);
+        op.addView(o2);
+        switchRow(o2, "Retour haptique",
+                "Petite vibration quand la voiture se connecte ou se déconnecte", "haptic");
 
         // 2. Optimisation batterie
         LinearLayout bat = card(col);
@@ -681,13 +697,17 @@ public class MainActivity extends Activity {
     }
 
     private void switchRow(LinearLayout parent, String title, String sub, String key) {
+        switchRow(parent, title, sub, key, true);
+    }
+
+    private void switchRow(LinearLayout parent, String title, String sub, String key, boolean def) {
         LinearLayout r = hrow();
         LinearLayout l = vcol();
         l.addView(text(title, 14, Color.WHITE, true));
         l.addView(text(sub, 11, MUTE, false));
         r.addView(l, new LinearLayout.LayoutParams(0, -2, 1));
         Switch sw = new Switch(this);
-        sw.setChecked(sp.getBoolean(key, true));
+        sw.setChecked(sp.getBoolean(key, def));
         sw.setOnCheckedChangeListener((b, on) -> {
             sp.edit().putBoolean(key, on).apply();
             toast(title + (on ? " : activé" : " : désactivé"));
@@ -716,7 +736,7 @@ public class MainActivity extends Activity {
     }
 
     private void paintRes(String key) {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             paintOption(resBtns[i], RES_KEYS[i].equals(key));
         }
     }
@@ -730,11 +750,13 @@ public class MainActivity extends Activity {
         i.setGravity(Gravity.CENTER);
         TextView t = text(label, 14, MUTE, true);
         t.setGravity(Gravity.CENTER);
-        TextView u = text(sub, 11, DIM, false);
-        u.setGravity(Gravity.CENTER);
         o.addView(i);
         o.addView(t);
-        o.addView(u);
+        if (sub != null) {
+            TextView u = text(sub, 11, DIM, false);
+            u.setGravity(Gravity.CENTER);
+            o.addView(u);
+        }
         o.setOnClickListener(l);
         return o;
     }
@@ -743,7 +765,7 @@ public class MainActivity extends Activity {
         o.setBackground(on ? round(Color.parseColor("#1F06B6D4"), 16, 2, CYAN) : round(FIELD, 16, 1, BORDER));
         ((TextView) o.getChildAt(0)).setTextColor(on ? CYAN : DIM);
         ((TextView) o.getChildAt(1)).setTextColor(on ? Color.WHITE : MUTE);
-        ((TextView) o.getChildAt(2)).setTextColor(on ? Color.parseColor("#67E8F9") : DIM);
+        if (o.getChildCount() > 2) ((TextView) o.getChildAt(2)).setTextColor(on ? Color.parseColor("#67E8F9") : DIM);
     }
 
     private final Runnable scaleApply = () -> applyScale(Integer.parseInt(scaleTxt.getText().toString().replace(" %", "")));
