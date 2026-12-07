@@ -30,3 +30,11 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // Shizuku : droits du « débogage » pour allumer le partage de connexion
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+    // Accès aux fonctions système non publiques (service de partage de connexion)
+    implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:4.3'
+}
