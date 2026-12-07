@@ -31,9 +31,9 @@ public class CarView extends View {
     private long t0 = System.currentTimeMillis();
 
     // Positions relatives à l'image (0..1)
-    private static final float[][] HEAD = {{0.17f, 0.08f}, {0.83f, 0.08f}};
-    private static final float[][] TAIL = {{0.17f, 0.955f}, {0.83f, 0.955f}};
-    private static final float[] SCREEN = {0.50f, 0.377f};
+    private static final float[][] HEAD = {{0.125f, 0.097f}, {0.875f, 0.097f}};
+    private static final float[][] TAIL = {{0.15f, 0.91f}, {0.85f, 0.91f}};
+    private static final float[] SCREEN = {0.507f, 0.355f};
 
     public CarView(Context c) {
         super(c);
