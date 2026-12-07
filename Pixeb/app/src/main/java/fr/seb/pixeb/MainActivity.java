@@ -167,6 +167,11 @@ public class MainActivity extends Activity {
 
     /** Ouverture automatique (Bluetooth de la voiture) : démarre CarXride puis repasse en arrière-plan. */
     private void handleAuto(Intent i) {
+        if (i != null && i.getBooleanExtra("vpn_ask", false)) {
+            i.removeExtra("vpn_ask");
+            askVpn();
+            return;
+        }
         if (i == null || !i.getBooleanExtra("auto", false)) return;
         i.removeExtra("auto");
         start();
@@ -176,7 +181,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req == 7 && res == RESULT_OK && PixebService.running) PixebVpn.start(this);
+        if (req == 7 && res == RESULT_OK) {
+            PixebVpn.cancelAsk(this);
+            if (PixebService.running) PixebVpn.start(this);
+        }
         updatePerms();
     }
 
@@ -1008,6 +1016,17 @@ public class MainActivity extends Activity {
         startForegroundService(new Intent(this, PixebService.class));
     }
 
+    /** Demande à Android l'accord pour l'adresse fixe (nécessaire après qu'un autre VPN a pris la place). */
+    private void askVpn() {
+        if (!sp.getBoolean("vpn", true)) return;
+        Intent i = VpnService.prepare(this);
+        if (i == null) {
+            if (PixebService.running) PixebVpn.start(this);
+            return;
+        }
+        try { startActivityForResult(i, 7); } catch (Exception e) { AaLink.log("VPN : " + e.getMessage()); }
+    }
+
     private void toggleService() {
         if (PixebService.running) {
             new AlertDialog.Builder(this)
@@ -1024,6 +1043,7 @@ public class MainActivity extends Activity {
         } else {
             if (!PixebService.hotspotOn()) toast("Pense à activer le partage de connexion");
             start();
+            askVpn();
         }
         h.postDelayed(this::refresh, 300);
     }
@@ -1106,14 +1126,16 @@ public class MainActivity extends Activity {
                 run ? "Serveur démarré" : "Démarré (dernier état)",
                 stuck ? "Bloqué : touche pour relancer" : run ? "Serveur arrêté" : "Vérifié au démarrage");
 
-        String addr = PixebVpn.up ? PixebVpn.VIP + ":" + PixebService.PORT : firstIp();
+        // Adresse fixe dès que l'option est active (le VPN démarre avec CarXride)
+        boolean fixed = PixebVpn.up || (!run && sp.getBoolean("vpn", true));
+        String addr = fixed ? PixebVpn.VIP + ":" + PixebService.PORT : firstIp();
         carAddr.setText(addr.isEmpty() ? "—" : PixebService.fullUrl(this, addr).substring(7));
         boolean other = PixebVpn.otherVpn(this);
-        addrLabel.setText(other ? "AUTRE VPN ACTIF • ADRESSE DU PARTAGE" : "ADRESSE DANS LE NAVIGATEUR");
-        addrLabel.setTextColor(other ? Color.parseColor("#FBBF24") : DIM);
+        addrLabel.setText(run && other ? "AUTRE VPN ACTIF • ADRESSE DU PARTAGE" : "ADRESSE DANS LE NAVIGATEUR");
+        addrLabel.setTextColor(run && other ? Color.parseColor("#FBBF24") : DIM);
         vpnState.setText(PixebVpn.up ? "● Active : " + PixebVpn.VIP
-                : other ? "● Un autre VPN est actif (AdGuard…). Android n'en accepte qu'un : CarXride utilise l'adresse du partage de connexion."
-                : "● Inactive");
+                : other ? "● Un autre VPN est actif (AdGuard…). Au démarrage, CarXride prend sa place pour garder l'adresse fixe ; pense à relancer AdGuard après le trajet."
+                : "● Inactive (démarre avec CarXride)");
         vpnState.setTextColor(PixebVpn.up ? GREEN_T : other ? Color.parseColor("#FBBF24") : MUTE);
 
         carView.setState(run && aa ? (PixebService.clients > 0 ? 3 : 2) : (run || (hot && serverUp)) ? 1 : 0);
