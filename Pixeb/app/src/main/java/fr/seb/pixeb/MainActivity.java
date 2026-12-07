@@ -1037,10 +1037,48 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Ouvre la page des réglages d'Android Auto (sur un Pixel, Android Auto n'a pas d'icône).
+     * 1. la demande standard « réglages de l'appli », 2. un écran de réglages trouvé dans Android Auto,
+     * 3. la fiche de l'appli. Le journal indique l'écran ouvert.
+     */
     private void openAndroidAuto() {
-        Intent i = getPackageManager().getLaunchIntentForPackage(AA_PKG);
-        if (i == null) i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + AA_PKG));
-        try { startActivity(i); } catch (Exception ignored) { }
+        List<Intent> tries = new ArrayList<>();
+        tries.add(new Intent("android.intent.action.APPLICATION_PREFERENCES").setPackage(AA_PKG));
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(AA_PKG, PackageManager.GET_ACTIVITIES);
+            List<android.content.pm.ActivityInfo> found = new ArrayList<>();
+            if (pi.activities != null) for (android.content.pm.ActivityInfo a : pi.activities) {
+                String n = a.name.toLowerCase(Locale.ROOT);
+                if (a.exported && a.enabled && n.contains("setting") && !n.contains("developer")) found.add(a);
+            }
+            // Les écrans les plus « généraux » d'abord (le moins de mots dans le nom)
+            Collections.sort(found, (x, y) -> score(x.name) - score(y.name));
+            for (android.content.pm.ActivityInfo a : found) tries.add(new Intent().setClassName(AA_PKG, a.name));
+        } catch (Exception ignored) { }
+        Intent launch = getPackageManager().getLaunchIntentForPackage(AA_PKG);
+        if (launch != null) tries.add(launch);
+        tries.add(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + AA_PKG)));
+
+        for (Intent i : tries) {
+            try {
+                if (i.getComponent() == null && i.resolveActivity(getPackageManager()) == null) continue;
+                startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                String cls = i.getComponent() != null ? i.getComponent().getClassName() : i.getAction();
+                AaLink.log("réglages d'Android Auto ouverts : " + cls);
+                return;
+            } catch (Exception ignored) { }
+        }
+        toast("Android Auto introuvable sur ce téléphone");
+    }
+
+    private static int score(String name) {
+        String n = name.toLowerCase(Locale.ROOT);
+        int s = n.length();
+        if (n.endsWith("settingsactivity")) s -= 40;
+        if (n.contains("carservice") || n.contains("projection")) s -= 10;
+        if (n.contains("legal") || n.contains("license") || n.contains("debug") || n.contains("feedback")) s += 100;
+        return s;
     }
 
     private void copy(String s) {
