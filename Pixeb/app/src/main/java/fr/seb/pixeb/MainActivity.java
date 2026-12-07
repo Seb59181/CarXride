@@ -92,8 +92,6 @@ public class MainActivity extends Activity {
     private LinearLayout perms;
 
     private boolean serverUp = false;
-    private long lastProbe = 0;
-    private volatile boolean probing = false;
 
     // ================================================================== cycle de vie
 
@@ -920,7 +918,6 @@ public class MainActivity extends Activity {
             toast("CarXride arrêté");
         } else {
             if (!PixebService.hotspotOn()) toast("Pense à activer le partage de connexion");
-            else if (!serverUp) toast("Démarre le serveur de l'unité principale dans Android Auto");
             start();
         }
         h.postDelayed(this::refresh, 300);
@@ -956,19 +953,14 @@ public class MainActivity extends Activity {
     private void refresh() {
         boolean run = PixebService.running, aa = PixebService.aaConnected, hot = PixebService.hotspotOn();
 
-        // Serveur Android Auto : connu par la liaison si CarXride tourne, sinon vérifié toutes les 6 s.
-        if (run) serverUp = AaLink.serverUp || aa;
-        else if (!probing && System.currentTimeMillis() - lastProbe > 6000) {
-            probing = true;
-            lastProbe = System.currentTimeMillis();
-            new Thread(() -> {
-                boolean up = AaLink.probe();
-                h.post(() -> { probing = false; serverUp = up; });
-            }, "carx-probe").start();
-        }
+        // Serveur Android Auto : pas de vérification en arrière-plan (elle bloquait Android Auto).
+        // L'état vient de la vraie liaison quand CarXride tourne ; sinon on garde le dernier état connu.
+        serverUp = run ? (AaLink.serverUp || aa) : AaLink.serverUp;
 
         paintTile(hotBox, hotIcon, hotDot, hotSub, hot, "Actif", "Coupé");
-        paintTile(aaBox, aaIcon, aaDot, aaSub, serverUp, "Serveur démarré", "Serveur arrêté");
+        paintTile(aaBox, aaIcon, aaDot, aaSub, serverUp,
+                run ? "Serveur démarré" : "Démarré (dernier état)",
+                run ? "Serveur arrêté" : "Vérifié au démarrage");
 
         String addr = PixebVpn.up ? PixebVpn.VIP + ":" + PixebService.PORT : firstIp();
         carAddr.setText(addr.isEmpty() ? "—" : addr);
@@ -978,15 +970,13 @@ public class MainActivity extends Activity {
         int pillColor;
         String pillLabel;
         if (!run) {
-            boolean ready = hot && serverUp;
+            boolean ready = hot;
             carCard.setBackground(round(CARD, 26, 1, ready ? Color.parseColor("#7306B6D4") : BORDER));
             carPill.setBackground(ready ? gradient(18) : round(Color.parseColor("#1E293B"), 18, 1, Color.parseColor("#334155")));
             carTitle.setText(ready ? "▶  Connecter" : "Hors connexion");
             carTitle.setTextColor(ready ? Color.WHITE : Color.parseColor("#CBD5E1"));
             carSub.setText(ready ? "Appuie ici pour démarrer CarXride"
-                    : !hot && !serverUp ? "Active les deux tuiles ci-dessus"
-                    : !hot ? "En attente du partage de connexion"
-                    : "En attente du serveur Android Auto");
+                    : "Active le partage de connexion (tuile de gauche)");
             pillColor = ready ? CYAN : RED;
             pillLabel = ready ? "Prêt" : "Hors ligne";
         } else if (!aa) {
