@@ -68,7 +68,9 @@ public class PixebService extends Service implements AaLink.Listener {
         android.content.SharedPreferences sp = getSharedPreferences("pixeb", MODE_PRIVATE);
         loadSettings(this);
         sessionMs = 0;
+        sessionStart = System.currentTimeMillis();
         btLostAt = 0;
+        refreshTile(this);
         totalMs = sp.getLong("total_ms", 0);
         new Thread(this::serve, "pixeb-http").start();
         if (sp.getBoolean("vpn", true)) PixebVpn.start(this);
@@ -77,6 +79,37 @@ public class PixebService extends Service implements AaLink.Listener {
         aa = new AaLink(this, this);
         new Thread(aa, "pixeb-aa").start();
         return START_STICKY;
+    }
+
+    private static final String DENIED = "<!DOCTYPE html><html lang=fr><meta charset=utf-8>"
+            + "<meta name=viewport content='width=device-width,initial-scale=1'><body style='background:#0b0f17;color:#f1f5f9;"
+            + "font:22px system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center'>"
+            + "<div><img src='/logo.png' width=96 style='border-radius:22px'><h1>CarXride</h1>"
+            + "<p style='color:#94a3b8'>Code d'accès manquant.<br>Ouvre l'adresse complète affichée dans l'appli CarXride<br>"
+            + "(avec <b>?k=…</b> à la fin), puis mets-la en favori.</p></div></body></html>";
+
+    /** Code d'accès à la page (vide si désactivé). Créé au premier usage. */
+    static String accessCode(android.content.Context c) {
+        android.content.SharedPreferences sp = c.getSharedPreferences("pixeb", MODE_PRIVATE);
+        if (!sp.getBoolean("code_on", true)) return "";
+        String code = sp.getString("code", "");
+        if (code.isEmpty()) code = newCode(c);
+        return code;
+    }
+
+    static String newCode(android.content.Context c) {
+        String abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+        java.security.SecureRandom r = new java.security.SecureRandom();
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < 6; i++) b.append(abc.charAt(r.nextInt(abc.length())));
+        c.getSharedPreferences("pixeb", MODE_PRIVATE).edit().putString("code", b.toString()).apply();
+        return b.toString();
+    }
+
+    /** Adresse complète à ouvrir dans le navigateur de la voiture. */
+    static String fullUrl(android.content.Context c, String hostPort) {
+        String code = accessCode(c);
+        return "http://" + hostPort + (code.isEmpty() ? "" : "/?k=" + code);
     }
 
     /** Charge les réglages vidéo enregistrés (résolution, taille, volant, marge). */
@@ -91,7 +124,27 @@ public class PixebService extends Service implements AaLink.Listener {
     // ------------------------------------------------------- compteurs et arrêt automatique
 
     /** Temps où la voiture affiche CarXride : session en cours et total depuis la première utilisation. */
-    public static volatile long sessionMs = 0, totalMs = 0;
+    public static volatile long sessionMs = 0, totalMs = 0, sessionStart = 0;
+
+    static void refreshTile(android.content.Context c) {
+        try {
+            android.service.quicksettings.TileService.requestListeningState(c,
+                    new android.content.ComponentName(c, CarTile.class));
+        } catch (Exception ignored) { }
+    }
+
+    /** Ajoute la session terminée à l'historique (50 dernières). */
+    private void saveHistory() {
+        if (sessionMs < 5000) return;
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("pixeb", MODE_PRIVATE);
+            org.json.JSONArray a = new org.json.JSONArray(sp.getString("history", "[]"));
+            a.put(new org.json.JSONObject().put("t", sessionStart).put("d", sessionMs));
+            org.json.JSONArray out = new org.json.JSONArray();
+            for (int i = Math.max(0, a.length() - 50); i < a.length(); i++) out.put(a.get(i));
+            sp.edit().putString("history", out.toString()).apply();
+        } catch (Exception ignored) { }
+    }
     /** Heure de la perte du Bluetooth de la voiture (0 = connecté). */
     public static volatile long btLostAt = 0;
 
@@ -288,9 +341,27 @@ public class PixebService extends Service implements AaLink.Listener {
             String[] parts = first.trim().split(" ");
             String path = parts.length > 1 ? parts[1] : "/";
             int q = path.indexOf('?');
+            String query = q >= 0 ? path.substring(q + 1) : "";
             if (q >= 0) path = path.substring(0, q);
 
             OutputStream out = sock.getOutputStream();
+
+            // Code d'accès : dans l'adresse (?k=…) la première fois, puis mémorisé par le navigateur (cookie).
+            String code = accessCode(this);
+            String setCookie = "";
+            if (!code.isEmpty() && !path.equals("/logo.png")) {
+                String k = "";
+                for (String kv : query.split("&")) if (kv.startsWith("k=")) k = kv.substring(2);
+                String cookie = hdr.containsKey("cookie") ? hdr.get("cookie") : "";
+                boolean ok = k.equalsIgnoreCase(code) || cookie.contains("carx=" + code);
+                if (!ok) {
+                    send(out, 403, "text/html; charset=utf-8", DENIED.getBytes(StandardCharsets.UTF_8));
+                    sock.close();
+                    return;
+                }
+                if (k.equalsIgnoreCase(code))
+                    setCookie = "Set-Cookie: carx=" + code + "; Max-Age=31536000; Path=/; SameSite=Lax\r\n";
+            }
             if (path.equals("/ws") && hdr.containsKey("sec-websocket-key")) {
                 sock.setSoTimeout(0);
                 sock.setTcpNoDelay(true);
@@ -304,7 +375,9 @@ public class PixebService extends Service implements AaLink.Listener {
                 return;
             }
             if (path.equals("/") || path.equals("/index.html")) {
-                send(out, 200, "text/html; charset=utf-8", asset("index.html"));
+                send(out, 200, "text/html; charset=utf-8", asset("index.html"), setCookie);
+            } else if (path.equals("/logo.png")) {
+                send(out, 200, "image/png", asset("logo.png"));
             } else if (path.equals("/jmuxer.min.js")) {
                 send(out, 200, "application/javascript", asset("jmuxer.min.js"));
             } else if (path.equals("/status")) {
@@ -336,7 +409,12 @@ public class PixebService extends Service implements AaLink.Listener {
     }
 
     private void send(OutputStream out, int code, String type, byte[] body) throws Exception {
-        String head = "HTTP/1.1 " + code + (code == 200 ? " OK" : " Not Found") + "\r\n"
+        send(out, code, type, body, "");
+    }
+
+    private void send(OutputStream out, int code, String type, byte[] body, String extra) throws Exception {
+        String head = "HTTP/1.1 " + code + (code == 200 ? " OK" : code == 403 ? " Forbidden" : " Not Found") + "\r\n"
+                + extra
                 + "Content-Type: " + type + "\r\n"
                 + "Content-Length: " + body.length + "\r\n"
                 + "Cache-Control: no-store\r\n"
@@ -509,6 +587,9 @@ public class PixebService extends Service implements AaLink.Listener {
     public void onDestroy() {
         running = false;
         saveTotal();
+        saveHistory();
+        sessionMs = 0;
+        refreshTile(this);
         PixebVpn.stop(this);
         aaConnected = false;
         if (aa != null) aa.stop();
