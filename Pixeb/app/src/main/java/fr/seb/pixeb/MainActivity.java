@@ -77,7 +77,10 @@ public class MainActivity extends Activity {
     // Accueil
     private LinearLayout hotBox, aaBox, carCard, carPill;
     private TextView hotDot, hotSub, aaDot, aaSub, hotIcon, aaIcon;
-    private TextView carAddr, carTitle, carSub, sessionTime;
+    private TextView carAddr, carTitle, carSub, sessionTime, updText;
+    private CarView carView;
+    private LinearLayout updBanner;
+    private Updater updater;
 
     // Notice
     private TextView noticeUrl, noticeOther;
@@ -251,6 +254,25 @@ public class MainActivity extends Activity {
         LinearLayout col = vcol();
         col.setPadding(dp(18), dp(16), dp(18), dp(16));
 
+        // Bandeau « mise à jour disponible » (vérifiée au lancement)
+        updBanner = hrow();
+        updBanner.setPadding(dp(16), dp(10), dp(10), dp(10));
+        updBanner.setBackground(round(Color.parseColor("#1A06B6D4"), 16, 1, Color.parseColor("#8006B6D4")));
+        updText = text("", 13, INK, true);
+        updBanner.addView(updText, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView ub = text("Installer", 13, Color.WHITE, true);
+        ub.setPadding(dp(16), dp(9), dp(16), dp(9));
+        ub.setBackground(gradient(12));
+        ub.setOnClickListener(v -> {
+            if (updater != null) updater.install();
+            updText.setText("Téléchargement…");
+        });
+        updBanner.addView(ub);
+        updBanner.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ubp = new LinearLayout.LayoutParams(-1, -2);
+        ubp.bottomMargin = dp(12);
+        col.addView(updBanner, ubp);
+
         // Deux tuiles d'état : vert = actif, rouge = arrêté
         LinearLayout top = hrow();
         hotBox = vcol(); hotIcon = new TextView(this); hotDot = new TextView(this); hotSub = new TextView(this);
@@ -273,10 +295,8 @@ public class MainActivity extends Activity {
         carCard.setPadding(dp(18), dp(20), dp(18), dp(18));
         carCard.setOnClickListener(v -> toggleService());
 
-        ImageView car = new ImageView(this);
-        car.setImageResource(R.drawable.car);
-        car.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        carCard.addView(car, new LinearLayout.LayoutParams(-1, 0, 1));
+        carView = new CarView(this);
+        carCard.addView(carView, new LinearLayout.LayoutParams(-1, 0, 1));
 
         TextView al = text("ADRESSE DANS LE NAVIGATEUR", 10, DIM, true);
         al.setGravity(Gravity.CENTER);
@@ -455,7 +475,11 @@ public class MainActivity extends Activity {
         vt.setBackground(round(Color.parseColor("#1A06B6D4"), 8, 1, Color.parseColor("#3306B6D4")));
         vr.addView(vt);
         ver.addView(vr);
-        Updater.attach(this, ver, "v" + vn);
+        updater = Updater.attach(this, ver, "v" + vn);
+        updater.setListener(v -> {
+            updText.setText("Mise à jour disponible : " + v);
+            updBanner.setVisibility(View.VISIBLE);
+        });
 
         // 1. Résolution vidéo
         LinearLayout res = card(col);
@@ -948,6 +972,8 @@ public class MainActivity extends Activity {
 
         String addr = PixebVpn.up ? PixebVpn.VIP + ":" + PixebService.PORT : firstIp();
         carAddr.setText(addr.isEmpty() ? "—" : addr);
+
+        carView.setState(run && aa && PixebService.clients > 0 ? 2 : (run || (hot && serverUp)) ? 1 : 0);
 
         int pillColor;
         String pillLabel;

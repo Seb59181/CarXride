@@ -28,8 +28,20 @@ private final Button btn;
 private String apkUrl;
 private long current;
 private String label = "";
-public static void attach(Activity a, LinearLayout col, String versionLabel) {
-new Updater(a, col, versionLabel);
+/** Prévenu quand une mise à jour est trouvée (nom de la version), pour le bandeau de l'accueil. */
+public interface Listener { void onUpdate(String version); }
+private Listener listener;
+public static Updater attach(Activity a, LinearLayout col, String versionLabel) {
+return new Updater(a, col, versionLabel);
+}
+private String foundName;
+public void setListener(Listener l) {
+listener = l;
+if (apkUrl != null && foundName != null) l.onUpdate(foundName);
+}
+/** Installe la mise à jour trouvée (bouton du bandeau de l'accueil). */
+public void install() {
+if (apkUrl != null) download(); else check();
 }
 /** Code interne correspondant à une étiquette de version « v1.05 » (v1.00 = 101, +1 par version). */
 static long codeOf(String tag) {
@@ -96,6 +108,9 @@ final String u = url;
 if (latest > current && u != null) {
 apkUrl = u;
 ui("Mise à jour disponible : " + latestName + " (installée : " + label + ")", true, "Installer la mise à jour");
+foundName = latestName;
+final Listener l = listener;
+if (l != null) act.runOnUiThread(() -> l.onUpdate(latestName));
 } else {
 apkUrl = null;
 ui("CarXride est à jour (" + label + ")", true, "Rechercher une mise à jour");
