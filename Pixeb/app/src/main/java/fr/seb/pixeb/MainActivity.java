@@ -63,7 +63,8 @@ public class MainActivity extends Activity {
 
     private static final String AA_PKG = "com.google.android.projection.gearhead";
     private static final String[] RES_KEYS = {"480", "720", "1080"};
-    private static final String[] RES_LABELS = {"480p", "720p", "1080p"};
+    private static final String[] RES_LABELS = {"Basse", "Moyenne", "Haute"};
+    private static final String[] RES_SUBS = {"480p", "720p", "1080p"};
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private SharedPreferences sp;
@@ -86,9 +87,11 @@ public class MainActivity extends Activity {
     private TextView noticeUrl, noticeOther;
 
     // Paramètres
-    private final TextView[] resBtns = new TextView[3];
+    private final LinearLayout[] resBtns = new LinearLayout[3];
     private TextView battState, carName1, carName2, scaleTxt, sessSet, totalSet, codeTxt, histTxt;
-    private final TextView[] drvBtns = new TextView[2];
+    private final LinearLayout[] drvBtns = new LinearLayout[2];
+    private TextView addrLabel, vpnState;
+    private android.animation.ObjectAnimator blink;
     private LinearLayout perms;
 
     private boolean serverUp = false;
@@ -263,6 +266,7 @@ public class MainActivity extends Activity {
         ub.setBackground(gradient(12));
         ub.setOnClickListener(v -> {
             if (updater != null) updater.install();
+            if (blink != null) { blink.cancel(); blink = null; updBanner.setAlpha(1f); }
             updText.setText("Téléchargement…");
         });
         updBanner.addView(ub);
@@ -296,7 +300,7 @@ public class MainActivity extends Activity {
         carView = new CarView(this);
         carCard.addView(carView, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        TextView al = text("ADRESSE DANS LE NAVIGATEUR", 10, DIM, true);
+        TextView al = addrLabel = text("ADRESSE DANS LE NAVIGATEUR", 10, DIM, true);
         al.setGravity(Gravity.CENTER);
         al.setLetterSpacing(0.08f);
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, -2);
@@ -479,78 +483,68 @@ public class MainActivity extends Activity {
         updater.setListener(v -> {
             updText.setText("Mise à jour disponible : " + v);
             updBanner.setVisibility(View.VISIBLE);
+            if (blink == null) {
+                blink = android.animation.ObjectAnimator.ofFloat(updBanner, "alpha", 1f, 0.35f);
+                blink.setDuration(700);
+                blink.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                blink.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                blink.start();
+            }
         });
 
         // 1. Résolution vidéo
         LinearLayout res = card(col);
         res.addView(section("Résolution vidéo"));
         LinearLayout seg = hrow();
+        String[] bars = {"▂", "▂▄", "▂▄▆"};
         for (int i = 0; i < 3; i++) {
             final int k = i;
-            TextView b = text(RES_LABELS[i], 13, MUTE, true);
-            b.setGravity(Gravity.CENTER);
-            b.setPadding(0, dp(11), 0, dp(11));
-            b.setOnClickListener(v -> setRes(RES_KEYS[k]));
+            LinearLayout o = option(bars[i], RES_LABELS[i], RES_SUBS[i], v -> setRes(RES_KEYS[k]));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
             if (i > 0) lp.leftMargin = dp(8);
-            seg.addView(b, lp);
-            resBtns[i] = b;
+            seg.addView(o, lp);
+            resBtns[i] = o;
         }
         LinearLayout.LayoutParams sgp = new LinearLayout.LayoutParams(-1, -2);
         sgp.topMargin = dp(10);
         res.addView(seg, sgp);
-        TextView rh = text("720p recommandé. L'image s'adapte au format de l'écran de la voiture.", 11, DIM, false);
+        TextView rh = text("Moyenne recommandée. Haute : plus net, mais demande un bon Wi-Fi.", 11, DIM, false);
         rh.setPadding(0, dp(8), 0, 0);
         res.addView(rh);
 
         // 1b. Taille de l'interface
         LinearLayout sz = card(col);
         sz.addView(section("Taille de l'interface"));
-        scaleTxt = text("", 22, Color.WHITE, true);
+        LinearLayout step = hrow();
+        step.setGravity(Gravity.CENTER);
+        step.setPadding(dp(6), dp(6), dp(6), dp(6));
+        step.setBackground(round(FIELD, 30, 1, BORDER));
+        scaleTxt = text(AaLink.scale + " %", 22, Color.WHITE, true);
         scaleTxt.setGravity(Gravity.CENTER);
-        scaleTxt.setPadding(0, dp(8), 0, dp(4));
-        sz.addView(scaleTxt, new LinearLayout.LayoutParams(-1, -2));
-        LinearLayout sr = hrow();
-        android.widget.SeekBar bar = new android.widget.SeekBar(this);
-        bar.setMax(8); // 80 % à 160 %, par pas de 10
-        bar.setProgress((AaLink.scale - 80) / 10);
-        TextView minus = roundBtn("−", v -> bar.setProgress(bar.getProgress() - 1));
-        TextView plus = roundBtn("+", v -> bar.setProgress(bar.getProgress() + 1));
-        sr.addView(minus);
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, -2, 1);
-        bp.leftMargin = bp.rightMargin = dp(8);
-        sr.addView(bar, bp);
-        sr.addView(plus);
-        sz.addView(sr, new LinearLayout.LayoutParams(-1, -2));
-        TextView sh = text("Taille des éléments d'Android Auto • recommandé : 120 %", 11, DIM, false);
+        step.addView(roundBtn("−", v -> stepScale(-10)));
+        step.addView(scaleTxt, new LinearLayout.LayoutParams(dp(120), -2));
+        step.addView(roundBtn("+", v -> stepScale(10)));
+        LinearLayout.LayoutParams stl = new LinearLayout.LayoutParams(-2, -2);
+        stl.gravity = Gravity.CENTER_HORIZONTAL;
+        stl.topMargin = dp(12);
+        sz.addView(step, stl);
+        TextView sh = text("Taille des éléments d'Android Auto • conseillé : 120 %", 11, DIM, false);
         sh.setGravity(Gravity.CENTER);
-        sh.setPadding(0, dp(8), 0, 0);
+        sh.setPadding(0, dp(10), 0, 0);
         sz.addView(sh, new LinearLayout.LayoutParams(-1, -2));
-        scaleTxt.setText(AaLink.scale + " %");
-        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(android.widget.SeekBar b, int p, boolean u) {
-                scaleTxt.setText((80 + p * 10) + " %");
-                if (!u) applyScale(80 + p * 10);
-            }
-            public void onStartTrackingTouch(android.widget.SeekBar b) { }
-            public void onStopTrackingTouch(android.widget.SeekBar b) { applyScale(80 + b.getProgress() * 10); }
-        });
 
         // 1c. Position du volant
         LinearLayout dv = card(col);
         dv.addView(section("Position du volant"));
         LinearLayout dseg = hrow();
-        String[] dl = {"Gauche", "Droite"};
+        String[][] dl = {{"◧", "Gauche", "Volant à gauche"}, {"◨", "Droite", "Volant à droite"}};
         for (int i = 0; i < 2; i++) {
             final int k = i;
-            TextView b = text(dl[i], 13, MUTE, true);
-            b.setGravity(Gravity.CENTER);
-            b.setPadding(0, dp(11), 0, dp(11));
-            b.setOnClickListener(v -> setDriver(k));
+            LinearLayout o = option(dl[i][0], dl[i][1], dl[i][2], v -> setDriver(k));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
             if (i > 0) lp.leftMargin = dp(8);
-            dseg.addView(b, lp);
-            drvBtns[i] = b;
+            dseg.addView(o, lp);
+            drvBtns[i] = o;
         }
         LinearLayout.LayoutParams dsp = new LinearLayout.LayoutParams(-1, -2);
         dsp.topMargin = dp(10);
@@ -599,15 +593,16 @@ public class MainActivity extends Activity {
         // 4b. VPN
         LinearLayout vp = card(col);
         LinearLayout vt2 = hrow();
-        vt2.addView(section("VPN"));
-        TextView ex = text("  Expert", 11, Color.parseColor("#FBBF24"), true);
-        vt2.addView(ex);
+        vt2.addView(section("Adresse fixe (VPN)"));
         vp.addView(vt2);
+        vpnState = text("", 12, MUTE, false);
+        vpnState.setPadding(0, dp(6), 0, 0);
+        vp.addView(vpnState);
         LinearLayout vin = vcol();
         vin.setPadding(0, dp(10), 0, 0);
         vp.addView(vin);
-        switchRow(vin, "Utiliser le VPN CarXride",
-                "Adresse fixe " + PixebVpn.VIP + " pour que la voiture atteigne le téléphone", "vpn");
+        switchRow(vin, "Utiliser l'adresse fixe",
+                "La voiture joint toujours le téléphone à " + PixebVpn.VIP + ", même si le partage de connexion change d'adresse", "vpn");
 
         // 4c. Temps de connexion
         LinearLayout tc = card(col);
@@ -722,10 +717,44 @@ public class MainActivity extends Activity {
 
     private void paintRes(String key) {
         for (int i = 0; i < 3; i++) {
-            boolean on = RES_KEYS[i].equals(key);
-            resBtns[i].setBackground(on ? gradient(12) : round(FIELD, 12, 1, BORDER));
-            resBtns[i].setTextColor(on ? Color.WHITE : MUTE);
+            paintOption(resBtns[i], RES_KEYS[i].equals(key));
         }
+    }
+
+    /** Carte de choix : icône, titre, précision. */
+    private LinearLayout option(String icon, String label, String sub, View.OnClickListener l) {
+        LinearLayout o = vcol();
+        o.setGravity(Gravity.CENTER);
+        o.setPadding(dp(6), dp(12), dp(6), dp(12));
+        TextView i = text(icon, 18, MUTE, true);
+        i.setGravity(Gravity.CENTER);
+        TextView t = text(label, 14, MUTE, true);
+        t.setGravity(Gravity.CENTER);
+        TextView u = text(sub, 11, DIM, false);
+        u.setGravity(Gravity.CENTER);
+        o.addView(i);
+        o.addView(t);
+        o.addView(u);
+        o.setOnClickListener(l);
+        return o;
+    }
+
+    private void paintOption(LinearLayout o, boolean on) {
+        o.setBackground(on ? round(Color.parseColor("#1F06B6D4"), 16, 2, CYAN) : round(FIELD, 16, 1, BORDER));
+        ((TextView) o.getChildAt(0)).setTextColor(on ? CYAN : DIM);
+        ((TextView) o.getChildAt(1)).setTextColor(on ? Color.WHITE : MUTE);
+        ((TextView) o.getChildAt(2)).setTextColor(on ? Color.parseColor("#67E8F9") : DIM);
+    }
+
+    private final Runnable scaleApply = () -> applyScale(Integer.parseInt(scaleTxt.getText().toString().replace(" %", "")));
+
+    /** −/+ : la reconnexion n'a lieu qu'une fois les appuis terminés. */
+    private void stepScale(int d) {
+        int cur = Integer.parseInt(scaleTxt.getText().toString().replace(" %", ""));
+        int n = Math.max(80, Math.min(160, cur + d));
+        scaleTxt.setText(n + " %");
+        h.removeCallbacks(scaleApply);
+        h.postDelayed(scaleApply, 1200);
     }
 
     private void applyScale(int pct) {
@@ -746,9 +775,7 @@ public class MainActivity extends Activity {
     private void paintDriver() {
         int d = sp.getInt("driver", 0);
         for (int i = 0; i < 2; i++) {
-            boolean on = i == d;
-            drvBtns[i].setBackground(on ? gradient(12) : round(FIELD, 12, 1, BORDER));
-            drvBtns[i].setTextColor(on ? Color.WHITE : MUTE);
+            paintOption(drvBtns[i], i == d);
         }
     }
 
@@ -1021,6 +1048,13 @@ public class MainActivity extends Activity {
 
         String addr = PixebVpn.up ? PixebVpn.VIP + ":" + PixebService.PORT : firstIp();
         carAddr.setText(addr.isEmpty() ? "—" : PixebService.fullUrl(this, addr).substring(7));
+        boolean other = PixebVpn.otherVpn(this);
+        addrLabel.setText(other ? "AUTRE VPN ACTIF • ADRESSE DU PARTAGE" : "ADRESSE DANS LE NAVIGATEUR");
+        addrLabel.setTextColor(other ? Color.parseColor("#FBBF24") : DIM);
+        vpnState.setText(PixebVpn.up ? "● Active : " + PixebVpn.VIP
+                : other ? "● Un autre VPN est actif (AdGuard…). Android n'en accepte qu'un : CarXride utilise l'adresse du partage de connexion."
+                : "● Inactive");
+        vpnState.setTextColor(PixebVpn.up ? GREEN_T : other ? Color.parseColor("#FBBF24") : MUTE);
 
         carView.setState(run && aa ? (PixebService.clients > 0 ? 3 : 2) : (run || (hot && serverUp)) ? 1 : 0);
 
