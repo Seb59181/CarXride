@@ -432,6 +432,7 @@ public class PixebService extends Service implements AaLink.Listener {
         final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>();
         volatile boolean open = true;
         volatile int queued = 0;
+        volatile String closeWhy = null;
 
         Client(Socket s, InputStream in, OutputStream out) {
             sock = s;
@@ -440,8 +441,11 @@ public class PixebService extends Service implements AaLink.Listener {
         }
 
         void run() {
+            long t0 = System.currentTimeMillis();
+            String who = String.valueOf(sock.getInetAddress()).replace("/", "");
             wsClients.add(this);
             clients = wsClients.size();
+            AaLink.log("navigateur connecté (" + who + ")");
             text(statusJson());
             synchronized (vlock) {
                 if (config != null) video(config);
@@ -449,10 +453,14 @@ public class PixebService extends Service implements AaLink.Listener {
             }
             Thread w = new Thread(this::writer, "pixeb-ws-w");
             w.start();
+            String why = "fermé par le navigateur";
             try {
                 reader();
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                why = e.getClass().getSimpleName() + " " + e.getMessage();
             } finally {
+                AaLink.log("navigateur déconnecté (" + who + ") après " + (System.currentTimeMillis() - t0) / 1000
+                        + " s : " + (closeWhy != null ? closeWhy : why));
                 open = false;
                 queue.offer(new byte[0]);
                 wsClients.remove(this);
@@ -468,6 +476,7 @@ public class PixebService extends Service implements AaLink.Listener {
             if (!open) return;
             // Écran trop lent : on vide et on repart de la dernière image clé
             if (queued > 8_000_000) {
+                AaLink.log("réseau trop lent vers le navigateur : images sautées");
                 queue.clear();
                 queued = 0;
                 synchronized (vlock) {
@@ -493,9 +502,10 @@ public class PixebService extends Service implements AaLink.Listener {
                     out.write(f);
                     if (queue.isEmpty()) out.flush();
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                if (open) closeWhy = "envoi impossible : " + e.getClass().getSimpleName() + " " + e.getMessage();
                 open = false;
-                try { sock.close(); } catch (Exception e) { }
+                try { sock.close(); } catch (Exception e2) { }
             }
         }
 
