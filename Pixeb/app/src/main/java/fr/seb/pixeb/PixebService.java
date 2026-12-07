@@ -66,14 +66,60 @@ public class PixebService extends Service implements AaLink.Listener {
         wake.acquire(12 * 60 * 60 * 1000L);
 
         android.content.SharedPreferences sp = getSharedPreferences("pixeb", MODE_PRIVATE);
-        AaLink.margin = sp.getInt("margin", 206);
-        AaLink.applyRes(sp.getString("res", "full"));
+        loadSettings(this);
+        sessionMs = 0;
+        btLostAt = 0;
+        totalMs = sp.getLong("total_ms", 0);
         new Thread(this::serve, "pixeb-http").start();
-        PixebVpn.start(this);
+        if (sp.getBoolean("vpn", true)) PixebVpn.start(this);
+        new Thread(this::timer, "carx-timer").start();
         new Thread(this::watchHotspot, "pixeb-hotspot").start();
         aa = new AaLink(this, this);
         new Thread(aa, "pixeb-aa").start();
         return START_STICKY;
+    }
+
+    /** Charge les réglages vidéo enregistrés (résolution, taille, volant, marge). */
+    static void loadSettings(android.content.Context c) {
+        android.content.SharedPreferences sp = c.getSharedPreferences("pixeb", MODE_PRIVATE);
+        AaLink.applyRes(sp.getString("res", "720"));
+        AaLink.scale = sp.getInt("scale", 120);
+        AaLink.driver = sp.getInt("driver", 0);
+        AaLink.margin = sp.getInt("margin_" + AaLink.res, Math.round(206f * AaLink.W / 1280f) & ~1);
+    }
+
+    // ------------------------------------------------------- compteurs et arrêt automatique
+
+    /** Temps où la voiture affiche CarXride : session en cours et total depuis la première utilisation. */
+    public static volatile long sessionMs = 0, totalMs = 0;
+    /** Heure de la perte du Bluetooth de la voiture (0 = connecté). */
+    public static volatile long btLostAt = 0;
+
+    private void timer() {
+        long last = System.currentTimeMillis(), lastClient = last, lastSave = last;
+        while (running) {
+            try { Thread.sleep(1000); } catch (InterruptedException e) { break; }
+            long now = System.currentTimeMillis(), d = Math.min(5000, now - last);
+            last = now;
+            if (clients > 0) {
+                sessionMs += d;
+                totalMs += d;
+                lastClient = now;
+            }
+            if (now - lastSave > 30000) { saveTotal(); lastSave = now; }
+            // Bluetooth perdu : on attend que la voiture ne soit plus connectée en Wi-Fi depuis 20 s.
+            long lost = btLostAt;
+            if (lost > 0 && clients == 0 && now - Math.max(lost, lastClient) > 20000) {
+                AaLink.log("Bluetooth et Wi-Fi de la voiture perdus : arrêt");
+                btLostAt = 0;
+                stopSelf();
+                break;
+            }
+        }
+    }
+
+    private void saveTotal() {
+        getSharedPreferences("pixeb", MODE_PRIVATE).edit().putLong("total_ms", totalMs).apply();
     }
 
     private void startForegroundNotif() {
@@ -83,7 +129,7 @@ public class PixebService extends Service implements AaLink.Listener {
                 new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, "pixeb")
                 .setContentTitle("CarXride actif")
-                .setContentText("Android Auto pour la Tesla — port " + PORT)
+                .setContentText("Android Auto sans fil — port " + PORT)
                 .setSmallIcon(android.R.drawable.ic_menu_compass)
                 .setContentIntent(pi)
                 .setOngoing(true)
@@ -140,7 +186,7 @@ public class PixebService extends Service implements AaLink.Listener {
                 PendingIntent pi = PendingIntent.getActivity(this, 2, tether, PendingIntent.FLAG_IMMUTABLE);
                 Notification n = new Notification.Builder(this, "pixeb_hotspot")
                         .setContentTitle("Activer le partage de connexion")
-                        .setContentText("Appuie ici pour allumer le hotspot et connecter la Tesla")
+                        .setContentText("Appuie ici pour allumer le hotspot et connecter la voiture")
                         .setSmallIcon(android.R.drawable.stat_sys_warning)
                         .setContentIntent(pi)
                         .addAction(new Notification.Action.Builder(null, "Activer le hotspot", pi).build())
@@ -425,13 +471,12 @@ public class PixebService extends Service implements AaLink.Listener {
     /** Adapte la largeur utile d'Android Auto aux proportions de l'écran de la Tesla. */
     private synchronized void screen(double w, double h) {
         if (w < 100 || h < 100) return;
-        if (!"full".equals(AaLink.res)) return; // 720p / 1080p : format 16:9 fixe
         int m = (int) Math.round(AaLink.W - AaLink.H * w / h);
         m = Math.max(0, Math.min(AaLink.W * 7 / 16, m)) & ~1;
         if (Math.abs(m - AaLink.margin) < 8) return;
         AaLink.log("écran " + (int) w + "×" + (int) h + " : nouvelle marge " + m + " px, reconnexion");
         AaLink.margin = m;
-        getSharedPreferences("pixeb", MODE_PRIVATE).edit().putInt("margin", m).apply();
+        getSharedPreferences("pixeb", MODE_PRIVATE).edit().putInt("margin_" + AaLink.res, m).apply();
         AaLink old = aa;
         aa = new AaLink(this, this);
         if (old != null) old.stop();
@@ -463,6 +508,7 @@ public class PixebService extends Service implements AaLink.Listener {
     @Override
     public void onDestroy() {
         running = false;
+        saveTotal();
         PixebVpn.stop(this);
         aaConnected = false;
         if (aa != null) aa.stop();

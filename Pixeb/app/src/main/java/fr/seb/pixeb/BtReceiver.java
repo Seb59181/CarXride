@@ -22,13 +22,20 @@ public class BtReceiver extends BroadcastReceiver {
         if (d == null || !car.equalsIgnoreCase(d.getAddress())) return;
         String a = i.getAction();
         if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(a)) {
+            PixebService.btLostAt = 0;
             if (!sp.getBoolean("auto_start", true)) return;
             AaLink.log("Voiture détectée (Bluetooth) : démarrage automatique");
             autoStart(c);
         } else if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(a)) {
             if (!sp.getBoolean("auto_stop", true)) return;
-            AaLink.log("Voiture déconnectée (Bluetooth) : arrêt");
-            c.stopService(new Intent(c, PixebService.class));
+            if (!PixebService.running) return;
+            if (sp.getBoolean("stop_both", true)) {
+                AaLink.log("Bluetooth de la voiture perdu : arrêt si le Wi-Fi est aussi perdu");
+                PixebService.btLostAt = System.currentTimeMillis();
+            } else {
+                AaLink.log("Voiture déconnectée (Bluetooth) : arrêt");
+                c.stopService(new Intent(c, PixebService.class));
+            }
         }
     }
 

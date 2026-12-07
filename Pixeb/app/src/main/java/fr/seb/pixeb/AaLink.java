@@ -38,16 +38,25 @@ final class AaLink implements Runnable {
         void onStatus(String status, boolean connected);
     }
 
-    /** Résolution annoncée à Android Auto (réglage « Résolution vidéo »). */
+    /** Résolution annoncée à Android Auto (réglage « Résolution vidéo » : 480p, 720p, 1080p). */
     static volatile int W = 1280, H = 720;
-    /** Réglages : "full" = 1280×720 adapté à l'écran (plein écran), "720" = 1280×720, "1080" = 1920×1080. */
-    static volatile String res = "full";
+    static volatile String res = "720";
+    /** Taille de l'interface en % (120 % = densité 120 en 720p, comme TaaDa). */
+    static volatile int scale = 120;
+    /** Position du volant : 0 = gauche, 1 = droite. */
+    static volatile int driver = 0;
 
     static void applyRes(String r) {
-        res = r == null ? "full" : r;
-        if (res.equals("1080")) { W = 1920; H = 1080; } else { W = 1280; H = 720; }
-        if (!res.equals("full")) margin = 0;
+        res = ("480".equals(r) || "1080".equals(r)) ? r : "720";
+        if (res.equals("1080")) { W = 1920; H = 1080; }
+        else if (res.equals("480")) { W = 800; H = 480; }
+        else { W = 1280; H = 720; }
     }
+
+    static int resCode() { return W == 1920 ? 3 : W == 800 ? 1 : 2; }
+
+    static int density() { return Math.max(40, Math.round(100f * H / 720f * scale / 100f)); }
+
     /** Numérotation classique des canaux (comme TaaDa) : tactile 1, capteurs 2, vidéo 3. */
     private static final int CH_CTRL = 0, CH_INPUT = 1, CH_SENSOR = 2, CH_VIDEO = 3;
     /** Audio : seuls les sons système passent par CarXride (le reste reste en Bluetooth). */
@@ -421,7 +430,7 @@ final class AaLink implements Runnable {
                 .msg(1, new Pb().varint(1, 13)).msg(1, new Pb().varint(1, 10))
                 .msg(1, new Pb().varint(1, 1)).msg(1, new Pb().varint(1, 7)));
         Pb video = new Pb().varint(1, CH_VIDEO).msg(3, new Pb().varint(1, 3)
-                .msg(4, new Pb().varint(1, W == 1920 ? 3 : 2).varint(2, 2).varint(3, marginWidth).varint(4, 0).varint(5, W == 1920 ? 160 : 120))
+                .msg(4, new Pb().varint(1, resCode()).varint(2, 2).varint(3, marginWidth).varint(4, 0).varint(5, density()))
                 .varint(7, 0));
         Pb sys = new Pb().varint(1, CH_SYSAUDIO).msg(3, new Pb().varint(1, 1).varint(2, 2)
                 .msg(3, new Pb().varint(1, 16000).varint(2, 16).varint(3, 1)));
@@ -431,11 +440,11 @@ final class AaLink implements Runnable {
         Pb info = new Pb().str(1, "Google").str(2, "Desktop Head Unit - dd8b0")
                 .str(5, "Google").str(6, "Desktop Head Unit - dd8b0").str(7, "HUR").str(8, "1.1");
         return new Pb().msg(1, input).msg(1, sensor).msg(1, video).msg(1, sys).msg(1, mic).msg(1, play)
-                .varint(6, 0).msg(17, info).bytes();
+                .varint(6, driver).msg(17, info).bytes();
     }
 
     private byte[] discovery() {
-        log("description de l'écran " + W + "×" + H + ", marge " + margin + " px");
+        log("description de l'écran " + W + "×" + H + ", marge " + margin + " px, densité " + density() + (driver == 1 ? ", volant à droite" : ""));
         return sdp(margin);
     }
 
