@@ -27,7 +27,7 @@ public class PixebVpn extends VpnService {
         try { return VpnService.prepare(c) == null; } catch (Exception e) { return false; }
     }
 
-    /** Vrai si un autre VPN (AdGuard…) est actif : Android n'en accepte qu'un, on ne le lui vole pas. */
+    /** Vrai si un autre VPN (AdGuard…) est actif. Android n'en accepte qu'un : CarXride prend sa place au démarrage. */
     static boolean otherVpn(Context c) {
         if (up) return false;
         try {
@@ -40,13 +40,43 @@ public class PixebVpn extends VpnService {
         return false;
     }
 
+    /**
+     * Démarre l'adresse fixe. Si un autre VPN (AdGuard…) a pris la place, Android demande de nouveau
+     * l'accord : une notification permet de le donner d'un appui.
+     */
     static void start(Context c) {
-        if (otherVpn(c)) {
-            AaLink.log("VPN : un autre VPN est actif (AdGuard…) : adresse du partage de connexion utilisée");
+        boolean other = otherVpn(c);
+        if (!allowed(c)) {
+            AaLink.log("VPN : accord d'Android nécessaire" + (other ? " (un autre VPN est actif)" : ""));
+            askNotification(c);
             return;
         }
-        if (!allowed(c)) { AaLink.log("VPN : autorisation non accordée"); return; }
+        if (other) AaLink.log("VPN : un autre VPN est actif (AdGuard…) : CarXride prend sa place pendant la conduite");
+        cancelAsk(c);
         try { c.startService(new Intent(c, PixebVpn.class)); } catch (Exception e) { AaLink.log("VPN : " + e.getMessage()); }
+    }
+
+    private static void askNotification(Context c) {
+        try {
+            android.app.NotificationManager nm = c.getSystemService(android.app.NotificationManager.class);
+            nm.createNotificationChannel(new android.app.NotificationChannel("carx_vpn", "Adresse fixe",
+                    android.app.NotificationManager.IMPORTANCE_HIGH));
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(c, 6,
+                    new Intent(c, MainActivity.class).putExtra("vpn_ask", true)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+            nm.notify(5, new android.app.Notification.Builder(c, "carx_vpn")
+                    .setSmallIcon(R.drawable.ic_tile)
+                    .setContentTitle("CarXride : activer l'adresse fixe")
+                    .setContentText("Appuie ici puis « OK » pour garder l'adresse " + VIP)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build());
+        } catch (Exception ignored) { }
+    }
+
+    static void cancelAsk(Context c) {
+        try { c.getSystemService(android.app.NotificationManager.class).cancel(5); } catch (Exception ignored) { }
     }
 
     static void stop(Context c) {
