@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sc_start">Démarrer</string>
+    <string name="sc_start_long">Démarrer CarXride</string>
+    <string name="sc_stop">Arrêter</string>
+    <string name="sc_stop_long">Arrêter CarXride</string>
+</resources>

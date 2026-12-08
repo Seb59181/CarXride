@@ -90,6 +90,7 @@ public class MainActivity extends Activity {
     private TextView battState, carName1, carName2, scaleTxt, sessSet, totalSet, codeTxt, histTxt;
     private final LinearLayout[] drvBtns = new LinearLayout[2];
     private TextView addrLabel, vpnState;
+    private StatsView stats;
     private android.animation.ObjectAnimator blink;
     private LinearLayout perms;
 
@@ -137,7 +138,8 @@ public class MainActivity extends Activity {
         paintRes(sp.getString("res", "720"));
         paintDriver();
         select(0);
-        askPermissions();
+        if (sp.getBoolean("onboarded", false)) askPermissions();
+        else h.post(() -> wizard(0));
         handleAuto(getIntent());
     }
 
@@ -167,6 +169,16 @@ public class MainActivity extends Activity {
 
     /** Ouverture automatique (Bluetooth de la voiture) : démarre CarXride puis repasse en arrière-plan. */
     private void handleAuto(Intent i) {
+        if (i != null && "fr.seb.pixeb.STOP".equals(i.getAction())) {
+            i.setAction(null);
+            stopService(new Intent(this, PixebService.class));
+            toast("CarXride arrêté");
+            return;
+        }
+        if (i != null && "fr.seb.pixeb.START".equals(i.getAction())) {
+            i.setAction(null);
+            i.putExtra("auto", true);
+        }
         if (i != null && i.getBooleanExtra("vpn_ask", false)) {
             i.removeExtra("vpn_ask");
             askVpn();
@@ -181,6 +193,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if ((req == 20 || req == 21) && res == RESULT_OK && data != null && data.getData() != null) {
+            if (req == 20) exportSettings(data.getData()); else importSettings(data.getData());
+            return;
+        }
         if (req == 7 && res == RESULT_OK) {
             PixebVpn.cancelAsk(this);
             if (PixebService.running) PixebVpn.start(this);
@@ -267,6 +283,7 @@ public class MainActivity extends Activity {
         updBanner.setPadding(dp(16), dp(10), dp(10), dp(10));
         updBanner.setBackground(round(Color.parseColor("#1A06B6D4"), 16, 1, Color.parseColor("#8006B6D4")));
         updText = text("", 13, INK, true);
+        updText.setMaxLines(3);
         updBanner.addView(updText, new LinearLayout.LayoutParams(0, -2, 1));
         TextView ub = text("Installer", 13, Color.WHITE, true);
         ub.setPadding(dp(16), dp(9), dp(16), dp(9));
@@ -487,8 +504,8 @@ public class MainActivity extends Activity {
         vr.addView(vt);
         ver.addView(vr);
         updater = Updater.attach(this, ver, "v" + vn);
-        updater.setListener(v -> {
-            updText.setText("Mise à jour disponible : " + v);
+        updater.setListener((v, notes) -> {
+            updText.setText("Mise à jour disponible : " + v + (notes.isEmpty() ? "" : "\n" + notes));
             updBanner.setVisibility(View.VISIBLE);
             if (blink == null) {
                 blink = android.animation.ObjectAnimator.ofFloat(updBanner, "alpha", 1f, 0.35f);
@@ -498,6 +515,15 @@ public class MainActivity extends Activity {
                 blink.start();
             }
         });
+
+        TextView test = text("✓  Tester ma configuration", 14, Color.WHITE, true);
+        test.setGravity(Gravity.CENTER);
+        test.setPadding(0, dp(14), 0, dp(14));
+        test.setBackground(gradient(16));
+        test.setOnClickListener(v -> checkSetup());
+        LinearLayout.LayoutParams tsp = new LinearLayout.LayoutParams(-1, -2);
+        tsp.topMargin = dp(14);
+        col.addView(test, tsp);
 
         // 1. Résolution vidéo
         LinearLayout res = card(col);
@@ -670,7 +696,28 @@ public class MainActivity extends Activity {
         histTxt = text("", 13, INK, false);
         histTxt.setLineSpacing(0, 1.35f);
         histTxt.setPadding(0, dp(10), 0, 0);
+        stats = new StatsView(this);
+        LinearLayout.LayoutParams svp = new LinearLayout.LayoutParams(-1, dp(120));
+        svp.topMargin = dp(12);
+        hi.addView(stats, svp);
         hi.addView(histTxt);
+
+        // 4f. Sauvegarde des réglages
+        LinearLayout bk = card(col);
+        bk.addView(section("Sauvegarde des réglages"));
+        TextView bt = text("Pour retrouver tes réglages après un changement de téléphone.", 12, MUTE, false);
+        bt.setPadding(0, dp(6), 0, dp(10));
+        bk.addView(bt);
+        LinearLayout br2 = hrow();
+        br2.addView(smallAction("Exporter", v -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
+                .putExtra(Intent.EXTRA_TITLE, "CarXride-reglages.json"), 20)));
+        TextView imp = smallAction("Importer", v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 21));
+        LinearLayout.LayoutParams ipp = new LinearLayout.LayoutParams(-2, -2);
+        ipp.leftMargin = dp(10);
+        br2.addView(imp, ipp);
+        bk.addView(br2);
 
         // 5. Autorisations
         LinearLayout pc = card(col);
@@ -832,19 +879,145 @@ public class MainActivity extends Activity {
     private void updateHistory() {
         if (histTxt == null) return;
         StringBuilder b = new StringBuilder();
-        long week = 0, weekStart = System.currentTimeMillis() - 7L * 24 * 3600 * 1000;
+        long now = System.currentTimeMillis(), wk = 7L * 24 * 3600 * 1000;
+        long[] weeks = new long[8];
+        long sum = 0, longest = 0;
+        int count = 0;
         try {
             org.json.JSONArray a = new org.json.JSONArray(sp.getString("history", "[]"));
             java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("EEE d MMM  HH:mm", Locale.FRANCE);
             for (int i = a.length() - 1, n = 0; i >= 0; i--) {
                 org.json.JSONObject o = a.getJSONObject(i);
                 long t = o.getLong("t"), d = o.getLong("d");
-                if (t >= weekStart) week += d;
-                if (n++ < 8) b.append(f.format(new java.util.Date(t))).append("  —  ").append(dur(d)).append('\n');
+                int age = (int) ((now - t) / wk);
+                if (age >= 0 && age < 8) weeks[7 - age] += d;
+                sum += d;
+                count++;
+                longest = Math.max(longest, d);
+                if (n++ < 6) b.append(f.format(new java.util.Date(t))).append("  —  ").append(dur(d)).append('\n');
             }
         } catch (Exception ignored) { }
-        histTxt.setText(b.length() == 0 ? "Aucun trajet enregistré pour l'instant."
-                : "7 derniers jours : " + dur(week) + "\n\n" + b.toString().trim());
+        if (stats != null) stats.setWeeks(weeks);
+        histTxt.setText(count == 0 ? "Aucun trajet enregistré pour l'instant."
+                : "7 derniers jours : " + dur(weeks[7]) + "\nDurée moyenne : " + dur(sum / count)
+                + "  •  Plus long : " + dur(longest) + "\n\nDerniers trajets :\n" + b.toString().trim());
+    }
+
+    // ------------------------------------------------------------------ sauvegarde
+
+    private void exportSettings(Uri u) {
+        try (java.io.OutputStream o = getContentResolver().openOutputStream(u)) {
+            org.json.JSONObject j = new org.json.JSONObject();
+            for (java.util.Map.Entry<String, ?> e : sp.getAll().entrySet()) {
+                Object v = e.getValue();
+                org.json.JSONObject it = new org.json.JSONObject();
+                it.put("t", v instanceof Boolean ? "b" : v instanceof Integer ? "i" : v instanceof Long ? "l" : "s");
+                it.put("v", String.valueOf(v));
+                j.put(e.getKey(), it);
+            }
+            o.write(new org.json.JSONObject().put("carxride", 1).put("reglages", j).toString(2).getBytes("UTF-8"));
+            toast("Réglages exportés");
+        } catch (Exception e) {
+            toast("Export impossible : " + e.getMessage());
+        }
+    }
+
+    private void importSettings(Uri u) {
+        try (java.io.InputStream in = getContentResolver().openInputStream(u)) {
+            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0; ) b.write(buf, 0, n);
+            org.json.JSONObject j = new org.json.JSONObject(b.toString("UTF-8")).getJSONObject("reglages");
+            SharedPreferences.Editor ed = sp.edit();
+            java.util.Iterator<String> it = j.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                org.json.JSONObject o = j.getJSONObject(k);
+                String t = o.getString("t"), v = o.getString("v");
+                if (t.equals("b")) ed.putBoolean(k, Boolean.parseBoolean(v));
+                else if (t.equals("i")) ed.putInt(k, Integer.parseInt(v));
+                else if (t.equals("l")) ed.putLong(k, Long.parseLong(v));
+                else ed.putString(k, v);
+            }
+            ed.commit();
+            toast("Réglages importés : CarXride redémarre l'écran");
+            recreate();
+        } catch (Exception e) {
+            toast("Fichier non reconnu : " + e.getMessage());
+        }
+    }
+
+    // ------------------------------------------------------------------ tester ma configuration
+
+    private void checkSetup() {
+        List<String> lines = new ArrayList<>();
+        List<Runnable> fixes = new ArrayList<>();
+        boolean run = PixebService.running;
+        check(lines, fixes, PixebService.hotspotOn(), "Partage de connexion actif", "Partage de connexion éteint", this::openTether);
+        check(lines, fixes, run ? (AaLink.serverUp && !AaLink.stuck()) : AaLink.serverUp,
+                run ? "Serveur Android Auto démarré" : "Serveur Android Auto démarré (dernier état connu)",
+                run ? (AaLink.stuck() ? "Android Auto bloqué : arrête puis redémarre le serveur" : "Serveur Android Auto arrêté")
+                        : "Serveur Android Auto : lance CarXride pour le vérifier", this::openAndroidAuto);
+        boolean vpnOn = sp.getBoolean("vpn", true);
+        check(lines, fixes, !vpnOn || PixebVpn.allowed(this), "Adresse fixe autorisée", "Adresse fixe : accord d'Android à donner", this::askVpn);
+        if (PixebVpn.otherVpn(this)) { lines.add("ℹ️  Un autre VPN est actif (AdGuard…) : CarXride prendra sa place"); fixes.add(null); }
+        check(lines, fixes, granted(Manifest.permission.RECORD_AUDIO), "Micro autorisé", "Micro non autorisé (Gemini)",
+                () -> askOrOpen(Manifest.permission.RECORD_AUDIO));
+        check(lines, fixes, Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_CONNECT),
+                "Bluetooth autorisé", "Bluetooth non autorisé", () -> askOrOpen(Manifest.permission.BLUETOOTH_CONNECT));
+        check(lines, fixes, Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS),
+                "Notifications autorisées", "Notifications non autorisées", () -> askOrOpen(Manifest.permission.POST_NOTIFICATIONS));
+        check(lines, fixes, Settings.canDrawOverlays(this), "Affichage par-dessus les apps autorisé",
+                "Affichage par-dessus les apps non autorisé (micro au démarrage auto)", () -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+                    } catch (Exception e) { openAppSettings(getPackageName()); }
+                });
+        check(lines, fixes, batteryFree(), "Batterie : CarXride non restreint", "Batterie : CarXride peut être coupé", this::askBattery);
+        check(lines, fixes, !sp.getString("car_mac", "").isEmpty(), "Véhicule Bluetooth choisi",
+                "Aucun véhicule Bluetooth choisi (démarrage auto)", this::chooseCar);
+        int ok = 0;
+        for (String l : lines) if (l.startsWith("✅")) ok++;
+        new AlertDialog.Builder(this)
+                .setTitle("Configuration : " + ok + " / " + lines.size() + " ✓")
+                .setItems(lines.toArray(new String[0]), (d, w) -> { if (fixes.get(w) != null) fixes.get(w).run(); })
+                .setPositiveButton("Fermer", null)
+                .show();
+    }
+
+    private static void check(List<String> lines, List<Runnable> fixes, boolean ok, String good, String bad, Runnable fix) {
+        lines.add(ok ? "✅  " + good : "⚠️  " + bad + "  ›");
+        fixes.add(ok ? null : fix);
+    }
+
+    // ------------------------------------------------------------------ premier lancement
+
+    private void wizard(int step) {
+        String[] titles = {"Bienvenue dans CarXride", "Android Auto", "Ta voiture", "C'est prêt"};
+        String[] texts = {
+                "CarXride affiche Android Auto (Waze, Maps, musique, Gemini) sur l'écran de ta voiture, "
+                        + "par le partage de connexion du téléphone et le navigateur de la voiture.\n\n"
+                        + "D'abord, autorise CarXride : micro, Bluetooth, notifications.",
+                "Dans les réglages d'Android Auto :\n\n1. Touche 10 fois « Version » pour activer le mode développeur.\n"
+                        + "2. Menu ⋮ → « Démarrer le serveur de l'unité principale ».\n\n"
+                        + "Le serveur est à relancer après chaque redémarrage du téléphone.",
+                "Choisis ta voiture dans la liste Bluetooth : CarXride démarrera tout seul quand le téléphone s'y connecte.",
+                "Allume le partage de connexion, connecte la voiture à son Wi-Fi, puis ouvre dans le navigateur de la voiture "
+                        + "l'adresse affichée sur l'accueil et mets-la en favori.\n\n"
+                        + "« Tester ma configuration » (Paramètres) vérifie tout en un appui."};
+        String[] actions = {"Autoriser", "Ouvrir Android Auto", "Choisir la voiture", "Terminer"};
+        Runnable[] acts = {this::askPermissions, this::openAndroidAuto, this::chooseCar, () -> { }};
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle((step + 1) + "/4  " + titles[step])
+                .setMessage(texts[step])
+                .setCancelable(false)
+                .setPositiveButton(actions[step], (d, w) -> {
+                    acts[step].run();
+                    if (step < 3) h.postDelayed(() -> wizard(step + 1), 600);
+                    else sp.edit().putBoolean("onboarded", true).apply();
+                });
+        if (step < 3) b.setNegativeButton("Passer", (d, w) -> wizard(step + 1));
+        b.show();
     }
 
     static String dur(long ms) {
@@ -1007,6 +1180,12 @@ public class MainActivity extends Activity {
                 .setView(sv)
                 .setPositiveButton("Fermer", null)
                 .setNeutralButton("Copier", (d, w) -> copy(AaLink.logText()))
+                .setNegativeButton("Partager", (d, w) -> {
+                    Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_SUBJECT, "Journal CarXride")
+                            .putExtra(Intent.EXTRA_TEXT, AaLink.logText());
+                    startActivity(Intent.createChooser(send, "Partager le journal"));
+                })
                 .show();
     }
 

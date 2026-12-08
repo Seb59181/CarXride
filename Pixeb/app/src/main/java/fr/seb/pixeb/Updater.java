@@ -29,15 +29,15 @@ private String apkUrl;
 private long current;
 private String label = "";
 /** Prévenu quand une mise à jour est trouvée (nom de la version), pour le bandeau de l'accueil. */
-public interface Listener { void onUpdate(String version); }
+public interface Listener { void onUpdate(String version, String notes); }
 private Listener listener;
 public static Updater attach(Activity a, LinearLayout col, String versionLabel) {
 return new Updater(a, col, versionLabel);
 }
-private String foundName;
+private String foundName, foundNotes = "";
 public void setListener(Listener l) {
 listener = l;
-if (apkUrl != null && foundName != null) l.onUpdate(foundName);
+if (apkUrl != null && foundName != null) l.onUpdate(foundName, foundNotes);
 }
 /** Installe la mise à jour trouvée (bouton du bandeau de l'accueil). */
 public void install() {
@@ -98,6 +98,7 @@ JSONObject j = new JSONObject(read(c.getInputStream()));
 String tag = j.getString("tag_name");
 long latest = codeOf(tag);
 final String latestName = tag.replaceAll("-.*", "");
+final String notes = j.optString("body", "").trim().split("\n")[0];
 String url = null;
 JSONArray as = j.getJSONArray("assets");
 for (int i = 0; i < as.length(); i++) {
@@ -109,8 +110,9 @@ if (latest > current && u != null) {
 apkUrl = u;
 ui("Mise à jour disponible : " + latestName + " (installée : " + label + ")", true, "Installer la mise à jour");
 foundName = latestName;
+foundNotes = notes;
 final Listener l = listener;
-if (l != null) act.runOnUiThread(() -> l.onUpdate(latestName));
+if (l != null) act.runOnUiThread(() -> l.onUpdate(latestName, notes));
 } else {
 apkUrl = null;
 ui("CarXride est à jour (" + label + ")", true, "Rechercher une mise à jour");

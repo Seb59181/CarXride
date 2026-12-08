@@ -22,6 +22,7 @@ video{position:absolute;left:0;top:0;background:#000;pointer-events:none}
 @keyframes r{to{transform:rotate(360deg)}}
 #q{position:absolute;left:10px;top:10px;z-index:6;background:rgba(11,15,23,.75);color:#e2e8f0;font:600 14px system-ui,sans-serif;padding:6px 12px;border-radius:14px;display:flex;align-items:center;gap:8px}
 #q i{width:10px;height:10px;border-radius:50%;display:inline-block;background:#10b981}
+#warn{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:6;background:rgba(127,29,29,.9);color:#fee2e2;font:600 16px system-ui,sans-serif;padding:9px 18px;border-radius:18px;white-space:nowrap}
 #rec{position:absolute;left:50%;top:14px;transform:translateX(-50%);z-index:6;background:rgba(11,15,23,.85);color:#67e8f9;font-size:15px;padding:8px 16px;border-radius:20px}
 #fs{position:absolute;right:8px;top:8px;z-index:5;width:44px;height:44px;border-radius:12px;border:0;background:rgba(0,0,0,.35);color:#fff;opacity:.5}
 #fs svg{width:28px;height:28px;fill:currentColor}
@@ -47,6 +48,7 @@ video{position:absolute;left:0;top:0;background:#000;pointer-events:none}
       </div>
     </div>
     <div id="q" class="hide"><i id="qd"></i><span id="qt"></span></div>
+    <div id="warn" class="hide"></div>
     <div id="rec" class="hide"><span class="spin"></span>Reconnexion…</div>
 </main>
 <script src="/jmuxer.min.js"></script>
@@ -100,7 +102,7 @@ function connect(){
         const was=connected;connected=!!s.c;
         if(typeof s.w==='number'&&s.w>0){W=s.w;H=s.h;CH=H}
         if(typeof s.m==='number'){MX=s.m/2;CW=W-s.m;layout()}
-        showQ=!!s.q;qEl.classList.toggle('hide',!showQ);
+        showQ=!!s.q;qEl.classList.toggle('hide',!showQ);setWarn(s.x);
         setMsg(s.s||'');dot.classList.toggle('on',connected);
         batt.textContent=s.b>=0?s.b+' %':'';
         if(!connected&&was){const g=gotVideo;newMux();gotVideo=g}
@@ -148,6 +150,10 @@ document.getElementById('fs').addEventListener('click',function(){
   const d=document;if(d.fullscreenElement)d.exitFullscreen();else d.documentElement.requestFullscreen().catch(function(){});
 });
 
+// Avertissements du téléphone (chaleur, batterie faible)
+const warnEl=document.getElementById('warn');
+function setWarn(t){warnEl.textContent=t||'';warnEl.classList.toggle('hide',!t)}
+
 // Indicateur de qualité : images par seconde et retard d'affichage
 const qEl=document.getElementById('q'),qd=document.getElementById('qd'),qt=document.getElementById('qt');
 let showQ=false,frames=0;
@@ -161,7 +167,7 @@ setInterval(function(){
 // L'état (dont l'option d'indicateur) est relu régulièrement
 setInterval(function(){
   fetch('/status'+location.search).then(function(r){return r.json()}).then(function(s){
-    showQ=!!s.q;qEl.classList.toggle('hide',!showQ);batt.textContent=s.b>=0?s.b+' %':'';
+    showQ=!!s.q;qEl.classList.toggle('hide',!showQ);batt.textContent=s.b>=0?s.b+' %':'';setWarn(s.x);
   }).catch(function(){});
 },5000);
 

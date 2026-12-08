@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="start"
+        android:shortcutLongLabel="@string/sc_start_long"
+        android:shortcutShortLabel="@string/sc_start">
+        <intent
+            android:action="fr.seb.pixeb.START"
+            android:targetClass="fr.seb.pixeb.MainActivity"
+            android:targetPackage="fr.seb.pixeb" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="stop"
+        android:shortcutLongLabel="@string/sc_stop_long"
+        android:shortcutShortLabel="@string/sc_stop">
+        <intent
+            android:action="fr.seb.pixeb.STOP"
+            android:targetClass="fr.seb.pixeb.MainActivity"
+            android:targetPackage="fr.seb.pixeb" />
+    </shortcut>
+</shortcuts>
