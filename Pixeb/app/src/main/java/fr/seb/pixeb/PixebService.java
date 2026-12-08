@@ -78,6 +78,7 @@ public class PixebService extends Service implements AaLink.Listener {
         new Thread(this::serve, "pixeb-http").start();
         if (sp.getBoolean("vpn", true)) PixebVpn.start(this);
         new Thread(this::timer, "carx-timer").start();
+        if (thermalListener == null) watchThermal();
         new Thread(this::watchHotspot, "pixeb-hotspot").start();
         aa = new AaLink(this, this);
         new Thread(aa, "pixeb-aa").start();
@@ -186,7 +187,7 @@ public class PixebService extends Service implements AaLink.Listener {
         } catch (Exception ignored) { }
     }
 
-    /** Ajoute la session terminée à l'historique (50 dernières). */
+    /** Ajoute la session terminée à l'historique (400 dernières). */
     private void saveHistory() {
         if (sessionMs < 5000) return;
         try {
@@ -194,7 +195,7 @@ public class PixebService extends Service implements AaLink.Listener {
             org.json.JSONArray a = new org.json.JSONArray(sp.getString("history", "[]"));
             a.put(new org.json.JSONObject().put("t", sessionStart).put("d", sessionMs));
             org.json.JSONArray out = new org.json.JSONArray();
-            for (int i = Math.max(0, a.length() - 50); i < a.length(); i++) out.put(a.get(i));
+            for (int i = Math.max(0, a.length() - 400); i < a.length(); i++) out.put(a.get(i));
             sp.edit().putString("history", out.toString()).apply();
         } catch (Exception ignored) { }
     }
@@ -352,12 +353,59 @@ public class PixebService extends Service implements AaLink.Listener {
 
     private String statusJson() {
         int batt = -1;
+        boolean charging = false;
         try {
             BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
             batt = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+            charging = bm.isCharging();
         } catch (Exception ignored) { }
-        return String.format(Locale.US, "{\"q\":%b,\"s\":%s,\"c\":%b,\"b\":%d,\"m\":%d,\"w\":%d,\"h\":%d}",
-                getSharedPreferences("pixeb", MODE_PRIVATE).getBoolean("quality", false), quote(aaStatus), aaConnected, batt, AaLink.margin, AaLink.W, AaLink.H);
+        // Avertissement affiché sur l'écran de la voiture
+        String warn = "";
+        if (hot >= 2) warn = hot >= 3 ? "Téléphone très chaud : résolution réduite" : "Le téléphone chauffe";
+        if (batt >= 0 && batt < 15 && !charging) warn = (warn.isEmpty() ? "" : warn + " • ") + "Batterie du téléphone faible : " + batt + " %";
+        return String.format(Locale.US, "{\"q\":%b,\"s\":%s,\"c\":%b,\"b\":%d,\"m\":%d,\"w\":%d,\"h\":%d,\"x\":%s}",
+                getSharedPreferences("pixeb", MODE_PRIVATE).getBoolean("quality", false), quote(aaStatus), aaConnected, batt,
+                AaLink.margin, AaLink.W, AaLink.H, quote(warn));
+    }
+
+    // ------------------------------------------------------- chaleur du téléphone
+
+    /** État thermique d'Android : 0 normal … 2 modéré, 3 sévère, 4+ critique. */
+    static volatile int hot = 0;
+    private Object thermalListener;
+
+    private void watchThermal() {
+        if (Build.VERSION.SDK_INT < 29) return;
+        try {
+            android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+            android.os.PowerManager.OnThermalStatusChangedListener l = st -> {
+                int before = hot;
+                hot = st;
+                if (st != before) AaLink.log("température du téléphone : " + thermalName(st));
+                // Trop chaud : on soulage le téléphone en passant en résolution Basse
+                if (st >= android.os.PowerManager.THERMAL_STATUS_SEVERE && before < st && !AaLink.res.equals("480")) {
+                    AaLink.log("téléphone trop chaud : passage en résolution Basse");
+                    AaLink.applyRes("480");
+                    AaLink.margin = getSharedPreferences("pixeb", MODE_PRIVATE)
+                            .getInt("margin_480", Math.round(206f * AaLink.W / 1280f) & ~1);
+                    restartAa();
+                }
+                broadcastText(statusJson());
+            };
+            hot = pm.getCurrentThermalStatus();
+            pm.addThermalStatusListener(l);
+            thermalListener = l;
+        } catch (Exception ignored) { }
+    }
+
+    private static String thermalName(int st) {
+        switch (st) {
+            case 0: return "normale";
+            case 1: return "tiède";
+            case 2: return "chaude";
+            case 3: return "très chaude";
+            default: return "critique";
+        }
     }
 
     private static String quote(String s) {
@@ -643,6 +691,13 @@ public class PixebService extends Service implements AaLink.Listener {
     @Override
     public void onDestroy() {
         running = false;
+        if (Build.VERSION.SDK_INT >= 29 && thermalListener != null) {
+            try {
+                getSystemService(android.os.PowerManager.class).removeThermalStatusListener(
+                        (android.os.PowerManager.OnThermalStatusChangedListener) thermalListener);
+            } catch (Exception ignored) { }
+            thermalListener = null;
+        }
         saveTotal();
         saveHistory();
         sessionMs = 0;

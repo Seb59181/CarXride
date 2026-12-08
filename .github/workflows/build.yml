@@ -42,4 +42,6 @@ jobs:
           N=$(( ${{ github.run_number }} - 1 ))
           V=$(printf 'v%d.%02d' $(( 1 + N / 100 )) $(( N % 100 )))
           cp app/build/outputs/apk/release/app-release.apk "CarXride-$V.apk"
-          gh release create "$V" "CarXride-$V.apk" --title "CarXride $V" --notes "Télécharge CarXride-$V.apk et installe-le sur le téléphone." --latest
+          # Notes de version : le message du commit (sans les lignes de signature)
+          git log -1 --format=%B | grep -v -e '^Co-Authored-By' -e '^Claude-Session' | sed '/^$/N;/^\n$/D' > notes.txt
+          gh release create "$V" "CarXride-$V.apk" --title "CarXride $V" --notes-file notes.txt --latest
