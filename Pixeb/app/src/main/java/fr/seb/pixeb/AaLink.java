@@ -1,6 +1,7 @@
 package fr.seb.pixeb;
 
 import android.content.Context;
+import android.content.Intent;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -36,7 +37,18 @@ final class AaLink implements Runnable {
     interface Listener {
         void onVideo(byte[] annexB, boolean config);
         void onStatus(String status, boolean connected);
+        /** Son reçu d'Android Auto : true si envoyé à la voiture (navigateur), false pour le jouer sur le téléphone. */
+        default boolean onAudio(int rate, int channels, byte[] pcm, int off) { return false; }
     }
+
+    /** Connexion à Android Auto : "auto" (sans fil puis serveur), "wireless" ou "server". */
+    static volatile String mode = "auto";
+    /** Port local où Android Auto se connecte en mode sans fil. */
+    static final int WIRELESS_PORT = 5288;
+    /** Mode utilisé par la dernière connexion réussie ("sans fil" ou "serveur"). */
+    static volatile String transport = "";
+    private volatile java.net.ServerSocket wl;
+    private boolean wirelessWorked = false;
 
     /** Résolution annoncée à Android Auto (réglage « Résolution vidéo » : 480p, 720p, 1080p). */
     static volatile int W = 1280, H = 720;
@@ -113,6 +125,7 @@ final class AaLink implements Runnable {
 
     void stop() {
         alive = false;
+        try { if (wl != null) wl.close(); } catch (Exception ignored) { }
         stopMic();
         close();
     }
@@ -153,10 +166,113 @@ final class AaLink implements Runnable {
         log(n ? "mode nuit" : "mode jour");
     }
 
+    // ------------------------------------------------------------------ connexion à Android Auto
+
+    /**
+     * Mode sans fil : CarXride ouvre un port local et demande à Android Auto de s'y connecter,
+     * comme le ferait une voiture compatible Android Auto sans fil (pas de mode développeur).
+     * Mode serveur : CarXride se connecte au « serveur de l'unité principale » (mode développeur).
+     */
+    private Socket openTransport() throws Exception {
+        String m = mode;
+        if (!m.equals("server")) {
+            Socket s = wireless(m.equals("wireless") || wirelessWorked ? 30000 : 15000);
+            if (s != null) {
+                wirelessWorked = true;
+                remember("sans fil");
+                return s;
+            }
+            if (m.equals("wireless") || wirelessWorked)
+                throw new java.net.SocketTimeoutException("Android Auto n'a pas répondu au démarrage sans fil");
+            log("pas de réponse au démarrage sans fil : essai du serveur de l'unité principale");
+        }
+        step("connexion au port 5277");
+        Socket s = new Socket();
+        try {
+            s.connect(new InetSocketAddress("127.0.0.1", 5277), 3000);
+        } catch (Exception e) {
+            serverUp = false;
+            try { s.close(); } catch (Exception ignored) { }
+            throw e;
+        }
+        remember("serveur");
+        return s;
+    }
+
+    private void remember(String t) {
+        transport = t;
+        log("Android Auto connecté (" + t + ")");
+        try { ctx.getSharedPreferences("pixeb", Context.MODE_PRIVATE).edit().putString("last_transport", t).apply(); } catch (Exception ignored) { }
+    }
+
+    private Socket wireless(int waitMs) throws Exception {
+        step("démarrage sans fil d'Android Auto");
+        java.net.ServerSocket ss = new java.net.ServerSocket();
+        try {
+            ss.setReuseAddress(true);
+            ss.bind(new InetSocketAddress("127.0.0.1", WIRELESS_PORT));
+            ss.setSoTimeout(waitMs);
+            wl = ss;
+            launchWireless();
+            return ss.accept();
+        } catch (java.net.SocketTimeoutException e) {
+            return null;
+        } finally {
+            wl = null;
+            try { ss.close(); } catch (Exception ignored) { }
+        }
+    }
+
+    /** Demande à Android Auto de démarrer une projection sans fil vers 127.0.0.1:5288. */
+    private void launchWireless() {
+        final String aa = "com.google.android.projection.gearhead";
+        android.os.Parcelable network = null;
+        try {
+            // Réseau « fictif » : Android Auto exige ce champ mais la connexion reste locale.
+            android.os.Parcel p = android.os.Parcel.obtain();
+            p.writeInt(99999);
+            p.setDataPosition(0);
+            network = android.net.Network.CREATOR.createFromParcel(p);
+            p.recycle();
+        } catch (Exception e) {
+            try { network = ctx.getSystemService(android.net.ConnectivityManager.class).getActiveNetwork(); } catch (Exception ignored) { }
+        }
+        android.os.Parcelable wifi = null;
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) wifi = new android.net.wifi.WifiInfo.Builder().build();
+        } catch (Exception ignored) { }
+
+        Intent act = new Intent().setClassName(aa, "com.google.android.apps.auto.wireless.setup.service.impl.WirelessStartupActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("PARAM_HOST_ADDRESS", "127.0.0.1")
+                .putExtra("PARAM_SERVICE_PORT", WIRELESS_PORT);
+        if (wifi != null) act.putExtra("wifi_info", wifi);
+        if (network != null) act.putExtra("PARAM_SERVICE_WIFI_NETWORK", network);
+        try {
+            ctx.startActivity(act);
+            log("démarrage sans fil demandé à Android Auto");
+            return;
+        } catch (Exception e) {
+            log("démarrage sans fil (écran) refusé : " + e.getClass().getSimpleName());
+        }
+        try {
+            Intent b = new Intent("com.google.android.apps.auto.wireless.setup.receiver.wirelessstartup.START")
+                    .setClassName(aa, "com.google.android.apps.auto.wireless.setup.receiver.WirelessStartupReceiver")
+                    .putExtra("ip_address", "127.0.0.1")
+                    .putExtra("projection_port", WIRELESS_PORT);
+            ctx.sendBroadcast(b);
+            log("démarrage sans fil demandé à Android Auto (message)");
+        } catch (Exception e) {
+            log("démarrage sans fil impossible : " + e.getMessage());
+        }
+    }
+
     private String explain(Exception e) {
         String m = String.valueOf(e.getMessage());
         if (e instanceof java.net.ConnectException || m.contains("ECONNREFUSED"))
-            return "Android Auto ne répond pas. Active « Démarrer le serveur de l'unité principale » dans Android Auto (mode développeur).";
+            return mode.equals("server")
+                    ? "Android Auto ne répond pas. Active « Démarrer le serveur de l'unité principale » dans Android Auto (mode développeur)."
+                    : "Android Auto n'a pas répondu au démarrage sans fil, ni au serveur de l'unité principale. Nouvelle tentative…";
         if (e instanceof java.io.EOFException || m.contains("reset") || m.contains("closed"))
             return "Android Auto s'est déconnecté. Nouvelle tentative…";
         return "Android Auto : " + e.getClass().getSimpleName() + " " + m;
@@ -166,14 +282,7 @@ final class AaLink implements Runnable {
 
     private void session() throws Exception {
         listener.onStatus("Connexion à Android Auto…", false);
-        step("connexion au port 5277");
-        sock = new Socket();
-        try {
-            sock.connect(new InetSocketAddress("127.0.0.1", 5277), 3000);
-        } catch (Exception e) {
-            serverUp = false;
-            throw e;
-        }
+        sock = openTransport();
         serverUp = true;
         sock.setTcpNoDelay(true);
         sock.setSoTimeout(8000); // pas de blocage pendant la mise en route
@@ -340,10 +449,14 @@ final class AaLink implements Runnable {
     /** Joue le son reçu sur le téléphone (qui le renvoie au Bluetooth de la Tesla). */
     private void play(int ch, byte[] d, int off) {
         if (d.length <= off) return;
+        boolean media = ch == CH_MEDIA;
+        if (listener.onAudio(media ? 48000 : 16000, media ? 2 : 1, d, off)) {
+            stopTrack(ch); // le son part vers la voiture : on coupe celui du téléphone
+            return;
+        }
         try {
             android.media.AudioTrack t = tracks.get(ch);
             if (t == null) {
-                boolean media = ch == CH_MEDIA;
                 int rate = media ? 48000 : 16000;
                 int chans = media ? android.media.AudioFormat.CHANNEL_OUT_STEREO : android.media.AudioFormat.CHANNEL_OUT_MONO;
                 int usage = media ? android.media.AudioAttributes.USAGE_MEDIA

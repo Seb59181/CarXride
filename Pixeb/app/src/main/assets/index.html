@@ -95,7 +95,7 @@ function setMsg(t){msg.innerHTML=(connected?'':'<span class="spin"></span>')+t.r
 function connect(){
   ws=new WebSocket('ws://'+location.host+'/ws'+location.search);
   ws.binaryType='arraybuffer';
-  ws.onopen=function(){const g=gotVideo;newMux();gotVideo=g;sendSize()};
+  ws.onopen=function(){const g=gotVideo;newMux();gotVideo=g;sendSize();audioSent=false;audioReady()};
   ws.onmessage=function(e){
     if(typeof e.data==='string'){
       try{const s=JSON.parse(e.data);
@@ -110,6 +110,8 @@ function connect(){
       }catch(x){}
       return;
     }
+    const u8=new Uint8Array(e.data);
+    if(u8.length>5&&u8[0]===65&&u8[1]===85){playPcm(u8);return}
     frames++;
     if(mux){mux.feed({video:new Uint8Array(e.data)});if(!gotVideo||lostT){gotVideo=true;show()}}
   };
@@ -171,9 +173,37 @@ setInterval(function(){
   }).catch(function(){});
 },5000);
 
-// Plein écran automatique au premier toucher (le navigateur exige un geste)
+// Son d'Android Auto joué par les haut-parleurs de la voiture (PCM 16 bits envoyé par le téléphone)
+let actx=null,playAt=0;
+function audioCtx(){
+  if(!actx){try{actx=new (window.AudioContext||window.webkitAudioContext)()}catch(x){}}
+  if(actx&&actx.state==='suspended')actx.resume().then(audioReady).catch(function(){});
+  else audioReady();
+  return actx;
+}
+// Prévient le téléphone que la voiture peut jouer le son (sinon il le garde)
+let audioSent=false;
+function audioReady(){
+  if(actx&&actx.state==='running'&&ws&&ws.readyState===1&&!audioSent){ws.send('u,1');audioSent=true}
+}
+function playPcm(u8){
+  const ac=audioCtx();if(!ac||ac.state!=='running')return;
+  const rate=((u8[2]<<8)|u8[3])*100,ch=u8[4]||1;
+  const dv=new DataView(u8.buffer,u8.byteOffset+5,u8.length-5);
+  const n=Math.floor(dv.byteLength/2/ch);if(n<=0)return;
+  const buf=ac.createBuffer(ch,n,rate);
+  for(let c=0;c<ch;c++){const out=buf.getChannelData(c);for(let i=0;i<n;i++)out[i]=dv.getInt16((i*ch+c)*2,true)/32768}
+  const src=ac.createBufferSource();src.buffer=buf;src.connect(ac.destination);
+  const now=ac.currentTime;
+  // petite réserve de 80 ms ; si on prend trop de retard (> 0,4 s), on se recale
+  if(playAt<now+0.02||playAt>now+0.4)playAt=now+0.08;
+  src.start(playAt);playAt+=buf.duration;
+}
+
+// Plein écran automatique et activation du son au premier toucher (le navigateur exige un geste)
 let autoFs=false;
 document.addEventListener('pointerdown',function(){
+  audioCtx();
   if(autoFs||document.fullscreenElement)return;autoFs=true;
   try{document.documentElement.requestFullscreen().catch(function(){})}catch(x){}
 },true);

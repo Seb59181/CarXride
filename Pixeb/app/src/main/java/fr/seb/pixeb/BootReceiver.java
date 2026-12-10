@@ -14,6 +14,10 @@ public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
         if (!Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())) return;
+        // Utile seulement si CarXride passe par le serveur de l'unité principale (pas en mode sans fil)
+        android.content.SharedPreferences sp = c.getSharedPreferences("pixeb", Context.MODE_PRIVATE);
+        String mode = sp.getString("aa_mode", "auto");
+        if (!mode.equals("server") && !"serveur".equals(sp.getString("last_transport", ""))) return;
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("carx_rappel", "Rappels", NotificationManager.IMPORTANCE_DEFAULT));
         Intent aa = c.getPackageManager().getLaunchIntentForPackage("com.google.android.projection.gearhead");
