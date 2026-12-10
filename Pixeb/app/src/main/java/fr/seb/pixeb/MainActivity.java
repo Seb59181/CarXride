@@ -89,6 +89,10 @@ public class MainActivity extends Activity {
     private final LinearLayout[] resBtns = new LinearLayout[4];
     private TextView battState, carName1, carName2, scaleTxt, sessSet, totalSet, codeTxt, histTxt;
     private final LinearLayout[] drvBtns = new LinearLayout[2];
+    private final LinearLayout[] modeBtns = new LinearLayout[3];
+    private final LinearLayout[] idleBtns = new LinearLayout[4];
+    private static final String[] MODE_KEYS = {"auto", "wireless", "server"};
+    private static final int[] IDLE_MIN = {0, 5, 10, 15};
     private TextView addrLabel, vpnState;
     private StatsView stats;
     private android.animation.ObjectAnimator blink;
@@ -407,11 +411,13 @@ public class MainActivity extends Activity {
         intro.addView(it);
         col.addView(intro);
 
-        step(col, 1, "Activer le mode développeur d'Android Auto",
-                "Ouvre les réglages d'Android Auto sur le téléphone, descends tout en bas et touche 10 fois « Version ».");
-        step(col, 2, "Démarrer le serveur de l'unité principale",
-                "Dans Android Auto, menu ⋮ en haut à droite → « Démarrer le serveur de l'unité principale ». "
-                        + "Le bouton Android Auto de l'accueil passe au vert. À refaire après chaque redémarrage du téléphone.");
+        step(col, 1, "Android Auto : rien à faire en général",
+                "CarXride démarre Android Auto en mode sans fil, comme une voiture compatible. "
+                        + "La première fois, accepte la demande d'Android Auto sur le téléphone.");
+        step(col, 2, "En secours : le serveur de l'unité principale",
+                "Si le mode sans fil ne marche pas sur ton téléphone : dans les réglages d'Android Auto, touche 10 fois « Version » "
+                        + "(mode développeur), puis menu ⋮ → « Démarrer le serveur de l'unité principale ». "
+                        + "À refaire après chaque redémarrage du téléphone.");
         step(col, 3, "Activer le partage de connexion",
                 "Allume le point d'accès Wi-Fi du téléphone : le bouton de l'accueil passe au vert. "
                         + "Si CarXride est lancé et que le partage est éteint, une notification te le propose.");
@@ -525,6 +531,27 @@ public class MainActivity extends Activity {
         tsp.topMargin = dp(14);
         col.addView(test, tsp);
 
+        // 0b. Connexion à Android Auto
+        LinearLayout cx = card(col);
+        cx.addView(section("Connexion à Android Auto"));
+        LinearLayout cseg = hrow();
+        String[][] ml = {{"✦", "Auto"}, {"📶", "Sans fil"}, {"⚙", "Serveur"}};
+        for (int i = 0; i < 3; i++) {
+            final int k = i;
+            LinearLayout o = option(ml[i][0], ml[i][1], null, v -> setMode(MODE_KEYS[k]));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i > 0) lp.leftMargin = dp(8);
+            cseg.addView(o, lp);
+            modeBtns[i] = o;
+        }
+        LinearLayout.LayoutParams csp = new LinearLayout.LayoutParams(-1, -2);
+        csp.topMargin = dp(10);
+        cx.addView(cseg, csp);
+        TextView ch = text("Auto : sans fil d'abord (pas de mode développeur), puis le serveur de l'unité principale en secours.", 11, DIM, false);
+        ch.setPadding(0, dp(8), 0, 0);
+        cx.addView(ch);
+        paintMode();
+
         // 1. Résolution vidéo
         LinearLayout res = card(col);
         res.addView(section("Résolution vidéo"));
@@ -599,6 +626,16 @@ public class MainActivity extends Activity {
         op.addView(o2);
         switchRow(o2, "Retour haptique",
                 "Petite vibration quand la voiture se connecte ou se déconnecte", "haptic");
+        View osep2 = new View(this);
+        osep2.setBackgroundColor(BORDER);
+        LinearLayout.LayoutParams os2 = new LinearLayout.LayoutParams(-1, 1);
+        os2.topMargin = dp(10);
+        op.addView(osep2, os2);
+        LinearLayout o3 = vcol();
+        o3.setPadding(0, dp(10), 0, 0);
+        op.addView(o3);
+        switchRow(o3, "Son dans la voiture",
+                "Les sons d'Android Auto passent par les haut-parleurs de la voiture (navigateur), après un premier toucher sur l'écran", "audio_car");
 
         // 2. Optimisation batterie
         LinearLayout bat = card(col);
@@ -626,7 +663,7 @@ public class MainActivity extends Activity {
         // 4. Arrêt à la déconnexion Bluetooth (même véhicule)
         LinearLayout sto = card(col);
         switchRow(sto, "Arrêt à la déconnexion Bluetooth",
-                "Arrêter CarXride quand le téléphone se déconnecte de la voiture", "auto_stop");
+                "Désactivé : CarXride reste actif quand le Bluetooth coupe", "auto_stop");
         carName2 = text("", 11, MUTE, false);
         carName2.setPadding(0, dp(8), 0, dp(10));
         sto.addView(carName2);
@@ -639,6 +676,28 @@ public class MainActivity extends Activity {
         switchRow(both, "Bluetooth et Wi-Fi perdus",
                 "N'arrêter que si le Bluetooth ET le Wi-Fi de la voiture sont perdus (évite les micro-coupures)", "stop_both");
         updateCarNames();
+
+        // 4a. Arrêt sans page de la voiture
+        LinearLayout ic = card(col);
+        ic.addView(section("Arrêt si la voiture n'affiche rien"));
+        LinearLayout iseg = hrow();
+        String[] il = {"Jamais", "5 min", "10 min", "15 min"};
+        for (int i = 0; i < 4; i++) {
+            final int k = i;
+            LinearLayout o = option("", il[i], null, v -> setIdle(IDLE_MIN[k]));
+            o.getChildAt(0).setVisibility(View.GONE);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i > 0) lp.leftMargin = dp(6);
+            iseg.addView(o, lp);
+            idleBtns[i] = o;
+        }
+        LinearLayout.LayoutParams isp = new LinearLayout.LayoutParams(-1, -2);
+        isp.topMargin = dp(10);
+        ic.addView(iseg, isp);
+        TextView ih = text("CarXride s'arrête si la page n'est pas ouverte dans la voiture pendant ce temps.", 11, DIM, false);
+        ih.setPadding(0, dp(8), 0, 0);
+        ic.addView(ih);
+        paintIdle();
 
         // 4b. VPN
         LinearLayout vp = card(col);
@@ -849,6 +908,30 @@ public class MainActivity extends Activity {
         reconnect("Volant à " + (d == 0 ? "gauche" : "droite"));
     }
 
+    private void setMode(String m) {
+        if (m.equals(sp.getString("aa_mode", "auto"))) return;
+        sp.edit().putString("aa_mode", m).apply();
+        AaLink.mode = m;
+        paintMode();
+        reconnect("Connexion : " + (m.equals("auto") ? "Auto" : m.equals("wireless") ? "Sans fil" : "Serveur"));
+    }
+
+    private void paintMode() {
+        String m = sp.getString("aa_mode", "auto");
+        for (int i = 0; i < 3; i++) paintOption(modeBtns[i], MODE_KEYS[i].equals(m));
+    }
+
+    private void setIdle(int min) {
+        sp.edit().putInt("idle_stop", min).apply();
+        paintIdle();
+        toast(min == 0 ? "Arrêt automatique désactivé" : "Arrêt après " + min + " min sans page de la voiture");
+    }
+
+    private void paintIdle() {
+        int v = sp.getInt("idle_stop", 10);
+        for (int i = 0; i < 4; i++) paintOption(idleBtns[i], IDLE_MIN[i] == v);
+    }
+
     private void paintDriver() {
         int d = sp.getInt("driver", 0);
         for (int i = 0; i < 2; i++) {
@@ -998,9 +1081,10 @@ public class MainActivity extends Activity {
                 "CarXride affiche Android Auto (Waze, Maps, musique, Gemini) sur l'écran de ta voiture, "
                         + "par le partage de connexion du téléphone et le navigateur de la voiture.\n\n"
                         + "D'abord, autorise CarXride : micro, Bluetooth, notifications.",
-                "Dans les réglages d'Android Auto :\n\n1. Touche 10 fois « Version » pour activer le mode développeur.\n"
-                        + "2. Menu ⋮ → « Démarrer le serveur de l'unité principale ».\n\n"
-                        + "Le serveur est à relancer après chaque redémarrage du téléphone.",
+                "CarXride démarre Android Auto en mode sans fil, comme une voiture compatible : "
+                        + "accepte simplement sa demande la première fois.\n\n"
+                        + "En secours seulement (si le sans fil ne marche pas) : mode développeur d'Android Auto "
+                        + "(10 appuis sur « Version »), puis menu ⋮ → « Démarrer le serveur de l'unité principale ».",
                 "Choisis ta voiture dans la liste Bluetooth : CarXride démarrera tout seul quand le téléphone s'y connecte.",
                 "Allume le partage de connexion, connecte la voiture à son Wi-Fi, puis ouvre dans le navigateur de la voiture "
                         + "l'adresse affichée sur l'accueil et mets-la en favori.\n\n"
@@ -1302,8 +1386,8 @@ public class MainActivity extends Activity {
         paintTile(hotBox, hotIcon, hotDot, hotSub, hot, "Actif", "Coupé");
         boolean stuck = run && AaLink.stuck();
         paintTile(aaBox, aaIcon, aaDot, aaSub, serverUp && !stuck,
-                run ? "Serveur démarré" : "Démarré (dernier état)",
-                stuck ? "Bloqué : touche pour relancer" : run ? "Serveur arrêté" : "Vérifié au démarrage");
+                run ? (AaLink.transport.isEmpty() ? "Connecté" : "Connecté (" + AaLink.transport + ")") : "Prêt (dernier état)",
+                stuck ? "Bloqué : touche pour relancer" : run ? "En attente" : "Vérifié au démarrage");
 
         // Adresse fixe dès que l'option est active (le VPN démarre avec CarXride)
         boolean fixed = PixebVpn.up || (!run && sp.getBoolean("vpn", true));

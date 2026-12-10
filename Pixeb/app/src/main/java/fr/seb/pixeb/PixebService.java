@@ -171,6 +171,7 @@ public class PixebService extends Service implements AaLink.Listener {
         autoRes = "auto".equals(r);
         AaLink.applyRes(autoRes ? (running ? AaLink.res : "720") : r);
         AaLink.scale = sp.getInt("scale", 120);
+        AaLink.mode = sp.getString("aa_mode", "auto");
         AaLink.driver = sp.getInt("driver", 0);
         AaLink.margin = sp.getInt("margin_" + AaLink.res, Math.round(206f * AaLink.W / 1280f) & ~1);
     }
@@ -214,6 +215,13 @@ public class PixebService extends Service implements AaLink.Listener {
                 lastClient = now;
             }
             if (now - lastSave > 30000) { saveTotal(); lastSave = now; }
+            // Aucune page de la voiture ouverte depuis X minutes : arrêt pour économiser la batterie
+            int idle = getSharedPreferences("pixeb", MODE_PRIVATE).getInt("idle_stop", 10);
+            if (idle > 0 && clients == 0 && now - lastClient > idle * 60000L) {
+                AaLink.log("aucune page de la voiture depuis " + idle + " min : arrêt");
+                stopSelf();
+                break;
+            }
             // Bluetooth perdu : on attend que la voiture ne soit plus connectée en Wi-Fi depuis 20 s.
             long lost = btLostAt;
             if (lost > 0 && clients == 0 && now - Math.max(lost, lastClient) > 20000) {
@@ -319,6 +327,26 @@ public class PixebService extends Service implements AaLink.Listener {
         if (!connected) synchronized (vlock) { config = null; gop.clear(); gopBytes = 0; }
         broadcastText(statusJson());
         CarWidget.update(this);
+    }
+
+    /** Vrai quand la page de la voiture a activé son lecteur audio (après un premier toucher). */
+    static volatile boolean carAudio = false;
+
+    /** Son d'Android Auto vers le navigateur de la voiture (option « Son dans la voiture »). */
+    @Override
+    public boolean onAudio(int rate, int channels, byte[] pcm, int off) {
+        if (clients == 0 || !carAudio || !getSharedPreferences("pixeb", MODE_PRIVATE).getBoolean("audio_car", true)) return false;
+        // En-tête : « AU », fréquence (2 octets, en centaines de Hz), nombre de voies, puis le PCM 16 bits
+        int n = pcm.length - off;
+        byte[] b = new byte[5 + n];
+        b[0] = 'A';
+        b[1] = 'U';
+        b[2] = (byte) ((rate / 100) >> 8);
+        b[3] = (byte) (rate / 100);
+        b[4] = (byte) channels;
+        System.arraycopy(pcm, off, b, 5, n);
+        for (Client c : wsClients) c.video(b);
+        return true;
     }
 
     @Override
@@ -570,6 +598,7 @@ public class PixebService extends Service implements AaLink.Listener {
                 wsClients.remove(this);
                 clients = wsClients.size();
                 if (clients == 0 && running) buzz(false);
+                if (clients == 0) carAudio = false;
                 CarWidget.update(PixebService.this);
                 try { sock.close(); } catch (Exception ignored) { }
             }
@@ -648,6 +677,12 @@ public class PixebService extends Service implements AaLink.Listener {
 
     /** Commandes de la page : "t,action,x,y" (toucher) ou "a,largeur,hauteur" (taille de l'écran). */
     private void command(String s) {
+        if (s.startsWith("u,")) {
+            boolean was = carAudio;
+            carAudio = s.equals("u,1");
+            if (carAudio != was) AaLink.log(carAudio ? "son : joué par la voiture" : "son : joué par le téléphone");
+            return;
+        }
         AaLink link = aa;
         if (link == null) return;
         try {
