@@ -76,7 +76,8 @@ public class PixebService extends Service implements AaLink.Listener {
         CarWidget.update(this);
         totalMs = sp.getLong("total_ms", 0);
         new Thread(this::serve, "pixeb-http").start();
-        if (sp.getBoolean("vpn", true)) PixebVpn.start(this);
+        new Thread(this::serveTls, "pixeb-https").start();
+        // VPN abandonné : la voiture n'atteint pas une adresse portée par le VPN (essais v1.18 à v1.21)
         new Thread(this::timer, "carx-timer").start();
         if (thermalListener == null) watchThermal();
         new Thread(this::watchHotspot, "pixeb-hotspot").start();
@@ -462,6 +463,35 @@ public class PixebService extends Service implements AaLink.Listener {
         } catch (Exception ignored) { }
     }
 
+    static final int TLS_PORT = 8443;
+    private javax.net.ssl.SSLServerSocket tlsServer;
+
+    /** Serveur HTTPS (port 8443) : certificat public *.local-ip.sh, pour la page ouverte depuis internet. */
+    private void serveTls() {
+        try {
+            javax.net.ssl.SSLContext ctx = Tls.context(this);
+            if (ctx == null) { AaLink.log("HTTPS : certificat indisponible (internet nécessaire au premier lancement)"); return; }
+            tlsServer = (javax.net.ssl.SSLServerSocket) ctx.getServerSocketFactory()
+                    .createServerSocket(TLS_PORT, 50, InetAddress.getByName("0.0.0.0"));
+            tlsServer.setReuseAddress(true);
+            AaLink.log("HTTPS prêt sur le port " + TLS_PORT);
+            while (running) {
+                Socket s = tlsServer.accept();
+                new Thread(() -> handle(s), "pixeb-reqs").start();
+            }
+        } catch (Exception e) {
+            if (running) AaLink.log("HTTPS : " + e.getClass().getSimpleName() + " " + e.getMessage());
+        }
+    }
+
+    /** Adresse publique de la page (GitHub) avec l'adresse du partage et le code. */
+    static String webUrl(android.content.Context c) {
+        byte[] ip = hotspotIp();
+        String h = ip == null ? "" : (ip[0] & 0xff) + "-" + (ip[1] & 0xff) + "-" + (ip[2] & 0xff) + "-" + (ip[3] & 0xff);
+        String code = accessCode(c);
+        return "https://seb59181.github.io/CarXride/?h=" + h + (code.isEmpty() ? "" : "&k=" + code);
+    }
+
     private void handle(Socket sock) {
         try {
             sock.setSoTimeout(5000);
@@ -480,6 +510,15 @@ public class PixebService extends Service implements AaLink.Listener {
             if (q >= 0) path = path.substring(0, q);
 
             OutputStream out = sock.getOutputStream();
+            if (first.startsWith("OPTIONS")) {
+                out.write(("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\n"
+                        + "Access-Control-Allow-Methods: GET, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\n"
+                        + "Access-Control-Allow-Private-Network: true\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                sock.close();
+                return;
+            }
 
             // Code d'accès : dans l'adresse (?k=…) la première fois, puis mémorisé par le navigateur (cookie).
             String code = accessCode(this);
@@ -553,6 +592,7 @@ public class PixebService extends Service implements AaLink.Listener {
                 + "Content-Type: " + type + "\r\n"
                 + "Content-Length: " + body.length + "\r\n"
                 + "Cache-Control: no-store\r\n"
+                + "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Private-Network: true\r\n"
                 + "Connection: close\r\n\r\n";
         out.write(head.getBytes(StandardCharsets.UTF_8));
         out.write(body);
@@ -744,6 +784,7 @@ public class PixebService extends Service implements AaLink.Listener {
         refreshTile(this);
         CarWidget.update(this);
         PixebVpn.stop(this);
+        try { if (tlsServer != null) tlsServer.close(); } catch (Exception ignored) { }
         aaConnected = false;
         if (aa != null) aa.stop();
         for (Client c : wsClients) { c.open = false; try { c.sock.close(); } catch (Exception ignored) { } }
