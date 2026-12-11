@@ -175,7 +175,10 @@ final class AaLink implements Runnable {
      */
     private Socket openTransport() throws Exception {
         String m = mode;
-        if (!m.equals("server")) {
+        boolean blocked = ctx.getSharedPreferences("pixeb", Context.MODE_PRIVATE).getBoolean("wireless_blocked", false);
+        if (m.equals("auto") && blocked && !wirelessWorked) {
+            log("démarrage sans fil refusé par Android Auto sur ce téléphone : serveur de l'unité principale");
+        } else if (!m.equals("server")) {
             Socket s = wireless(m.equals("wireless") || wirelessWorked ? 30000 : 15000);
             if (s != null) {
                 wirelessWorked = true;
@@ -213,7 +216,7 @@ final class AaLink implements Runnable {
             ss.bind(new InetSocketAddress("127.0.0.1", WIRELESS_PORT));
             ss.setSoTimeout(waitMs);
             wl = ss;
-            launchWireless();
+            if (!launchWireless() && mode.equals("auto")) return null; // refusé : inutile d'attendre
             return ss.accept();
         } catch (java.net.SocketTimeoutException e) {
             return null;
@@ -224,7 +227,7 @@ final class AaLink implements Runnable {
     }
 
     /** Demande à Android Auto de démarrer une projection sans fil vers 127.0.0.1:5288. */
-    private void launchWireless() {
+    private boolean launchWireless() {
         final String aa = "com.google.android.projection.gearhead";
         android.os.Parcelable network = null;
         try {
@@ -251,7 +254,12 @@ final class AaLink implements Runnable {
         try {
             ctx.startActivity(act);
             log("démarrage sans fil demandé à Android Auto");
-            return;
+            ctx.getSharedPreferences("pixeb", Context.MODE_PRIVATE).edit().putBoolean("wireless_blocked", false).apply();
+            return true;
+        } catch (SecurityException e) {
+            log("démarrage sans fil refusé par Android Auto (SecurityException) : retenu, passage direct au serveur");
+            ctx.getSharedPreferences("pixeb", Context.MODE_PRIVATE).edit().putBoolean("wireless_blocked", true).apply();
+            return false;
         } catch (Exception e) {
             log("démarrage sans fil (écran) refusé : " + e.getClass().getSimpleName());
         }
@@ -262,8 +270,10 @@ final class AaLink implements Runnable {
                     .putExtra("projection_port", WIRELESS_PORT);
             ctx.sendBroadcast(b);
             log("démarrage sans fil demandé à Android Auto (message)");
+            return true;
         } catch (Exception e) {
             log("démarrage sans fil impossible : " + e.getMessage());
+            return false;
         }
     }
 
@@ -436,12 +446,19 @@ final class AaLink implements Runnable {
             if (m.type == 0x8002) send(CH_INPUT, false, 0x8003, new byte[]{8, 0}, true);
         } else if (m.ch == CH_SENSOR) {
             if (m.type == 0x8001) {
+                int type = (int) field(d, 1);
                 send(CH_SENSOR, false, 0x8002, new byte[]{8, 0}, true);
-                // conduite sans restriction
-                send(CH_SENSOR, false, 0x8003, new byte[]{0x6a, 2, 8, 0}, true);
-                // mode nuit selon le lever et le coucher du soleil
-                sensorsOn = true;
-                sendNight(Sun.isNight(ctx));
+                if (type == 13) {
+                    // état de conduite : sans restriction
+                    send(CH_SENSOR, false, 0x8003, new byte[]{0x6a, 2, 8, 0}, true);
+                    log("capteur état de conduite : sans restriction");
+                } else if (type == 10) {
+                    // mode nuit selon le lever et le coucher du soleil
+                    sensorsOn = true;
+                    sendNight(Sun.isNight(ctx));
+                } else {
+                    log("capteur " + type + " : accepté");
+                }
             }
         }
     }
