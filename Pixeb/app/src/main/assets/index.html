@@ -37,7 +37,7 @@ video{position:absolute;left:0;top:0;background:#000;pointer-events:none}
     <div id="info"><span id="dot"></span><span id="batt"></span></div>
     <div id="wait">
       <div id="card">
-        <img src="/logo.png" alt="">
+        <img src="logo.png" alt="">
         <h1>CarXride</h1>
         <div id="msg"><span class="spin"></span>Connexion au téléphone…</div>
         <ol>
@@ -51,9 +51,18 @@ video{position:absolute;left:0;top:0;background:#000;pointer-events:none}
     <div id="warn" class="hide"></div>
     <div id="rec" class="hide"><span class="spin"></span>Reconnexion…</div>
 </main>
-<script src="/jmuxer.min.js"></script>
+<script src="jmuxer.min.js"></script>
 <script>
 (function(){
+// Page ouverte depuis internet (GitHub) : elle rejoint le téléphone par son nom en HTTPS (adresse du partage via local-ip.sh).
+var PRM=new URLSearchParams(location.search),REMOTE=/github\.io$/.test(location.hostname),BASE='',WSB,QS;
+if(REMOTE){
+  var hh=PRM.get('h')||'',kk=PRM.get('k')||'';
+  try{if(hh)localStorage.setItem('cx_h',hh);else hh=localStorage.getItem('cx_h')||'';
+      if(kk)localStorage.setItem('cx_k',kk);else kk=localStorage.getItem('cx_k')||'';}catch(x){}
+  BASE='https://'+hh+'.local-ip.sh:8443';WSB='wss://'+hh+'.local-ip.sh:8443';QS=kk?'?k='+encodeURIComponent(kk):'';
+}else{WSB=(location.protocol==='https:'?'wss://':'ws://')+location.host;QS=location.search}
+
 let W=1280,H=720;
 // Zone utile d'Android Auto : image W×H moins la marge annoncée (réglée selon l'écran)
 let MX=103,CW=1074,CH=720;
@@ -93,7 +102,7 @@ function show(){
 function setMsg(t){msg.innerHTML=(connected?'':'<span class="spin"></span>')+t.replace(/[<>&]/g,'')}
 
 function connect(){
-  ws=new WebSocket('ws://'+location.host+'/ws'+location.search);
+  ws=new WebSocket(WSB+'/ws'+QS);
   ws.binaryType='arraybuffer';
   ws.onopen=function(){const g=gotVideo;newMux();gotVideo=g;sendSize();audioSent=false;audioReady()};
   ws.onmessage=function(e){
@@ -168,7 +177,7 @@ setInterval(function(){
 },1000);
 // L'état (dont l'option d'indicateur) est relu régulièrement
 setInterval(function(){
-  fetch('/status'+location.search).then(function(r){return r.json()}).then(function(s){
+  fetch(BASE+'/status'+QS).then(function(r){return r.json()}).then(function(s){
     showQ=!!s.q;qEl.classList.toggle('hide',!showQ);batt.textContent=s.b>=0?s.b+' %':'';setWarn(s.x);
   }).catch(function(){});
 },5000);
