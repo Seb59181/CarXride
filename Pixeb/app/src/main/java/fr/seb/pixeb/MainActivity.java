@@ -732,21 +732,7 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Annuler", null).show());
         tc.addView(rz, new LinearLayout.LayoutParams(-2, -2));
 
-        // 4d. Code d'accès
-        LinearLayout ca = card(col);
-        ca.addView(section("Code d'accès"));
-        LinearLayout cin = vcol();
-        cin.setPadding(0, dp(10), 0, 0);
-        ca.addView(cin);
-        switchRow(cin, "Protéger la page par un code",
-                "Seuls les navigateurs qui ont ouvert l'adresse avec le code peuvent voir et toucher l'écran", "code_on");
-        codeTxt = text("", 13, INK, false);
-        codeTxt.setPadding(0, dp(10), 0, dp(10));
-        ca.addView(codeTxt);
-        ca.addView(smallAction("Nouveau code", v -> new AlertDialog.Builder(this)
-                .setMessage("Créer un nouveau code ? Il faudra rouvrir la nouvelle adresse dans la voiture et refaire le favori.")
-                .setPositiveButton("Nouveau code", (d, w) -> { PixebService.newCode(this); refresh(); })
-                .setNegativeButton("Annuler", null).show()), new LinearLayout.LayoutParams(-2, -2));
+        codeTxt = text("", 13, INK, false); // code d'accès retiré : le mot de passe du partage de connexion suffit
 
         // 4e. Historique des trajets
         LinearLayout hi = card(col);
