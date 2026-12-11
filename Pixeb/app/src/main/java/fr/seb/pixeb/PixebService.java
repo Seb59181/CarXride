@@ -272,16 +272,21 @@ public class PixebService extends Service implements AaLink.Listener {
 
     /** Vrai si le partage de connexion Wi-Fi du téléphone est allumé. */
     static boolean hotspotOn() {
+        return hotspotIp() != null;
+    }
+
+    /** Adresse IPv4 du téléphone sur le partage de connexion (null s'il est éteint). */
+    static byte[] hotspotIp() {
         try {
             for (java.net.NetworkInterface ni : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
                 if (!ni.isUp()) continue;
                 String n = ni.getName().toLowerCase(Locale.ROOT);
                 if (!(n.startsWith("ap") || n.startsWith("swlan") || n.contains("softap") || n.startsWith("wlan1"))) continue;
                 for (InetAddress a : java.util.Collections.list(ni.getInetAddresses()))
-                    if (a instanceof java.net.Inet4Address) return true;
+                    if (a instanceof java.net.Inet4Address) return a.getAddress();
             }
         } catch (Exception ignored) { }
-        return false;
+        return null;
     }
 
     /** Tant que le partage de connexion est éteint, une notification propose de l'allumer. */

@@ -702,7 +702,7 @@ public class MainActivity extends Activity {
         // 4b. VPN
         LinearLayout vp = card(col);
         LinearLayout vt2 = hrow();
-        vt2.addView(section("Adresse fixe (VPN)"));
+        vt2.addView(section("Nom fixe (VPN)"));
         vp.addView(vt2);
         vpnState = text("", 12, MUTE, false);
         vpnState.setPadding(0, dp(6), 0, 0);
@@ -710,8 +710,8 @@ public class MainActivity extends Activity {
         LinearLayout vin = vcol();
         vin.setPadding(0, dp(10), 0, 0);
         vp.addView(vin);
-        switchRow(vin, "Utiliser l'adresse fixe",
-                "La voiture joint toujours le téléphone à " + PixebVpn.VIP + ", même si le partage de connexion change d'adresse", "vpn");
+        switchRow(vin, "Utiliser le nom fixe",
+                "Dans la voiture, " + PixebVpn.VIP + " mène toujours au téléphone, même si le partage de connexion change d'adresse", "vpn");
 
         // 4c. Temps de connexion
         LinearLayout tc = card(col);
@@ -1042,7 +1042,7 @@ public class MainActivity extends Activity {
                 run ? (AaLink.stuck() ? "Android Auto bloqué : arrête puis redémarre le serveur" : "Serveur Android Auto arrêté")
                         : "Serveur Android Auto : lance CarXride pour le vérifier", this::openAndroidAuto);
         boolean vpnOn = sp.getBoolean("vpn", true);
-        check(lines, fixes, !vpnOn || PixebVpn.allowed(this), "Adresse fixe autorisée", "Adresse fixe : accord d'Android à donner", this::askVpn);
+        check(lines, fixes, !vpnOn || PixebVpn.allowed(this), "Nom fixe autorisé", "Nom fixe : accord d'Android à donner", this::askVpn);
         if (PixebVpn.otherVpn(this)) { lines.add("ℹ️  Un autre VPN est actif (AdGuard…) : CarXride prendra sa place"); fixes.add(null); }
         check(lines, fixes, granted(Manifest.permission.RECORD_AUDIO), "Micro autorisé", "Micro non autorisé (Gemini)",
                 () -> askOrOpen(Manifest.permission.RECORD_AUDIO));
@@ -1279,7 +1279,7 @@ public class MainActivity extends Activity {
         startForegroundService(new Intent(this, PixebService.class));
     }
 
-    /** Demande à Android l'accord pour l'adresse fixe (nécessaire après qu'un autre VPN a pris la place). */
+    /** Demande à Android l'accord pour le nom fixe (nécessaire après qu'un autre VPN a pris la place). */
     private void askVpn() {
         if (!sp.getBoolean("vpn", true)) return;
         Intent i = VpnService.prepare(this);
@@ -1389,16 +1389,16 @@ public class MainActivity extends Activity {
                 run ? (AaLink.transport.isEmpty() ? "Connecté" : "Connecté (" + AaLink.transport + ")") : "Prêt (dernier état)",
                 stuck ? "Bloqué : touche pour relancer" : run ? "En attente" : "Vérifié au démarrage");
 
-        // Adresse fixe dès que l'option est active (le VPN démarre avec CarXride)
+        // Nom fixe dès que l'option est active (le VPN démarre avec CarXride)
         boolean fixed = PixebVpn.up || (!run && sp.getBoolean("vpn", true));
         String addr = fixed ? PixebVpn.VIP + ":" + PixebService.PORT : firstIp();
         carAddr.setText(addr.isEmpty() ? "—" : PixebService.fullUrl(this, addr).substring(7));
         boolean other = PixebVpn.otherVpn(this);
         addrLabel.setText(run && other ? "AUTRE VPN ACTIF • ADRESSE DU PARTAGE" : "ADRESSE DANS LE NAVIGATEUR");
         addrLabel.setTextColor(run && other ? Color.parseColor("#FBBF24") : DIM);
-        vpnState.setText(PixebVpn.up ? "● Active : " + PixebVpn.VIP
-                : other ? "● Un autre VPN est actif (AdGuard…). Au démarrage, CarXride prend sa place pour garder l'adresse fixe ; pense à relancer AdGuard après le trajet."
-                : "● Inactive (démarre avec CarXride)");
+        vpnState.setText(PixebVpn.up ? "● Actif : " + PixebVpn.VIP + " (" + PixebVpn.answered + " réponses à la voiture)"
+                : other ? "● Un autre VPN est actif (AdGuard…). Au démarrage, CarXride prend sa place pour le nom fixe ; pense à relancer AdGuard après le trajet."
+                : "● Inactif (démarre avec CarXride)");
         vpnState.setTextColor(PixebVpn.up ? GREEN_T : other ? Color.parseColor("#FBBF24") : MUTE);
 
         carView.setState(run && aa ? (PixebService.clients > 0 ? 3 : 2) : (run || (hot && serverUp)) ? 1 : 0);
