@@ -55,13 +55,23 @@ video{position:absolute;left:0;top:0;background:#000;pointer-events:none}
 <script>
 (function(){
 // Page ouverte depuis internet (GitHub) : elle rejoint le téléphone par son nom en HTTPS (adresse du partage via local-ip.sh).
-var PRM=new URLSearchParams(location.search),REMOTE=/github\.io$/.test(location.hostname),BASE='',WSB,QS;
+// L'adresse du partage peut changer : le téléphone la publie sous son identifiant (?id=…) et la page la relit avant chaque connexion.
+var PRM=new URLSearchParams(location.search),REMOTE=/github\.io$/.test(location.hostname),BASE='',WSB,QS,HH='',ID='';
+function keep(n,v){try{if(v)localStorage.setItem(n,v);else v=localStorage.getItem(n)||''}catch(x){}return v||''}
 if(REMOTE){
-  var hh=PRM.get('h')||'',kk=PRM.get('k')||'';
-  try{if(hh)localStorage.setItem('cx_h',hh);else hh=localStorage.getItem('cx_h')||'';
-      if(kk)localStorage.setItem('cx_k',kk);else kk=localStorage.getItem('cx_k')||'';}catch(x){}
-  BASE='https://'+hh+'.local-ip.sh:8443';WSB='wss://'+hh+'.local-ip.sh:8443';QS=kk?'?k='+encodeURIComponent(kk):'';
+  ID=keep('cx_id',PRM.get('id')||'');HH=keep('cx_h',PRM.get('h')||'');var kk=keep('cx_k',PRM.get('k')||'');
+  QS=kk?'?k='+encodeURIComponent(kk):'';
 }else{WSB=(location.protocol==='https:'?'wss://':'ws://')+location.host;QS=location.search}
+function setHost(h){HH=h;keep('cx_h',h);BASE='https://'+h+'.local-ip.sh:8443';WSB='wss://'+h+'.local-ip.sh:8443'}
+/** Relit l'adresse actuelle du téléphone (publiée sur ntfy.sh sous l'identifiant), puis continue. */
+function resolve(next){
+  if(!REMOTE){next();return}
+  if(!ID){if(HH)setHost(HH);next();return}
+  fetch('https://ntfy.sh/carxride-'+ID+'/json?poll=1&since=7d').then(function(r){return r.text()}).then(function(t){
+    var last='';t.split('\n').forEach(function(l){try{var m=JSON.parse(l);if(m.event==='message'&&/^[0-9-]+$/.test(m.message))last=m.message}catch(x){}});
+    if(last)setHost(last);else if(HH)setHost(HH);next();
+  }).catch(function(){if(HH)setHost(HH);next()});
+}
 
 let W=1280,H=720;
 // Zone utile d'Android Auto : image W×H moins la marge annoncée (réglée selon l'écran)
@@ -124,7 +134,7 @@ function connect(){
     frames++;
     if(mux){mux.feed({video:new Uint8Array(e.data)});if(!gotVideo||lostT){gotVideo=true;show()}}
   };
-  ws.onclose=function(){connected=false;dot.classList.remove('on');setMsg('Téléphone injoignable… (CarXride démarré ? Wi-Fi du téléphone ?)');show();setTimeout(connect,1500)};
+  ws.onclose=function(){connected=false;dot.classList.remove('on');setMsg('Téléphone injoignable… (CarXride démarré ? Wi-Fi du téléphone ?)');show();setTimeout(function(){resolve(connect)},1500)};
   ws.onerror=function(){try{ws.close()}catch(x){}};
 }
 function cmd(s){if(ws&&ws.readyState===1)ws.send(s)}
@@ -177,7 +187,7 @@ setInterval(function(){
 },1000);
 // L'état (dont l'option d'indicateur) est relu régulièrement
 setInterval(function(){
-  fetch(BASE+'/status'+QS).then(function(r){return r.json()}).then(function(s){
+  (REMOTE&&!HH?Promise.reject():fetch(BASE+'/status'+QS)).then(function(r){return r.json()}).then(function(s){
     showQ=!!s.q;qEl.classList.toggle('hide',!showQ);batt.textContent=s.b>=0?s.b+' %':'';setWarn(s.x);
   }).catch(function(){});
 },5000);
@@ -217,7 +227,7 @@ document.addEventListener('pointerdown',function(){
   try{document.documentElement.requestFullscreen().catch(function(){})}catch(x){}
 },true);
 
-function start(){connect()}
+function start(){resolve(connect)}
 if(window.JMuxer)start();
 else{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jmuxer@2.0.5/dist/jmuxer.min.js';s.onload=start;
   s.onerror=function(){msg.textContent='Lecteur vidéo introuvable.'};document.head.appendChild(s)}

@@ -77,6 +77,13 @@ public class PixebService extends Service implements AaLink.Listener {
         totalMs = sp.getLong("total_ms", 0);
         new Thread(this::serve, "pixeb-http").start();
         new Thread(this::serveTls, "pixeb-https").start();
+        published = "";
+        new Thread(() -> {
+            while (running) {
+                publishHost();
+                try { Thread.sleep(15000); } catch (InterruptedException e) { return; }
+            }
+        }, "carx-publish").start();
         // VPN abandonné : la voiture n'atteint pas une adresse portée par le VPN (essais v1.18 à v1.21)
         new Thread(this::timer, "carx-timer").start();
         if (thermalListener == null) watchThermal();
@@ -484,12 +491,51 @@ public class PixebService extends Service implements AaLink.Listener {
         }
     }
 
-    /** Adresse publique de la page (GitHub) avec l'adresse du partage et le code. */
+    /** Identifiant fixe de ce téléphone (créé une fois) : la page le garde et y relit l'adresse actuelle. */
+    static String webId(android.content.Context c) {
+        android.content.SharedPreferences sp = c.getSharedPreferences("pixeb", MODE_PRIVATE);
+        String id = sp.getString("web_id", "");
+        if (id.isEmpty()) {
+            String abc = "abcdefghijkmnpqrstuvwxyz23456789";
+            java.security.SecureRandom r = new java.security.SecureRandom();
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < 12; i++) b.append(abc.charAt(r.nextInt(abc.length())));
+            id = b.toString();
+            sp.edit().putString("web_id", id).apply();
+        }
+        return id;
+    }
+
+    /** Adresse fixe de la page (GitHub) : ne change jamais, même si l'adresse du partage change. */
     static String webUrl(android.content.Context c) {
-        byte[] ip = hotspotIp();
-        String h = ip == null ? "" : (ip[0] & 0xff) + "-" + (ip[1] & 0xff) + "-" + (ip[2] & 0xff) + "-" + (ip[3] & 0xff);
         String code = accessCode(c);
-        return "https://seb59181.github.io/CarXride/?h=" + h + (code.isEmpty() ? "" : "&k=" + code);
+        return "https://seb59181.github.io/CarXride/?id=" + webId(c) + (code.isEmpty() ? "" : "&k=" + code);
+    }
+
+    private static String published = "";
+
+    /** Publie l'adresse actuelle du partage (ex. 10-60-166-176) pour que la page la retrouve. */
+    private void publishHost() {
+        byte[] ip = hotspotIp();
+        if (ip == null) return;
+        String h = (ip[0] & 0xff) + "-" + (ip[1] & 0xff) + "-" + (ip[2] & 0xff) + "-" + (ip[3] & 0xff);
+        if (h.equals(published)) return;
+        try {
+            java.net.HttpURLConnection u = (java.net.HttpURLConnection)
+                    new java.net.URL("https://ntfy.sh/carxride-" + webId(this)).openConnection();
+            u.setConnectTimeout(8000);
+            u.setReadTimeout(8000);
+            u.setDoOutput(true);
+            u.setRequestMethod("POST");
+            u.setRequestProperty("Cache", "yes");
+            u.getOutputStream().write(h.getBytes(StandardCharsets.UTF_8));
+            int code = u.getResponseCode();
+            u.disconnect();
+            if (code == 200) { published = h; AaLink.log("Adresse publiée pour la page : " + h); }
+            else AaLink.log("Publication de l'adresse refusée (" + code + ")");
+        } catch (Exception e) {
+            AaLink.log("Publication de l'adresse impossible : " + e.getMessage());
+        }
     }
 
     private void handle(Socket sock) {

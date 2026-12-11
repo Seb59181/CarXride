@@ -336,8 +336,8 @@ public class MainActivity extends Activity {
         carCard.addView(al, alp);
         carAddr = text("", 19, Color.parseColor("#67E8F9"), true);
         carAddr.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        carAddr.setMaxLines(1);
-        carAddr.setAutoSizeTextTypeUniformWithConfiguration(10, 19, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        carAddr.setMaxLines(2);
+        carAddr.setAutoSizeTextTypeUniformWithConfiguration(9, 17, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         carAddr.setGravity(Gravity.CENTER);
         carAddr.setPadding(0, dp(4), 0, dp(16));
         carCard.addView(carAddr, new LinearLayout.LayoutParams(-1, -2));
@@ -1383,7 +1383,7 @@ public class MainActivity extends Activity {
                 stuck ? "Bloqué : touche pour relancer" : run ? "En attente" : "Vérifié au démarrage");
 
         // Nom fixe dès que l'option est active (le VPN démarre avec CarXride)
-        carAddr.setText(PixebService.hotspotIp() == null ? "—" : PixebService.webUrl(this).substring(8));
+        carAddr.setText(PixebService.webUrl(this).substring(8));
         boolean other = PixebVpn.otherVpn(this);
         addrLabel.setText("ADRESSE DANS LE NAVIGATEUR");
         addrLabel.setTextColor(DIM);
