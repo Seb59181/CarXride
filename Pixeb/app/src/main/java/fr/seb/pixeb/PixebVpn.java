@@ -92,10 +92,10 @@ public class PixebVpn extends VpnService {
         try {
             Builder b = new Builder()
                     .setSession("CarXride")
-                    .addAddress(VIP, 32)
-                    .addRoute(VIP, 32)
+                    .addAddress(VIP, 24)
+                    .addDnsServer("8.8.8.8")
+                    .addRoute("0.0.0.0", 0)
                     .setBlocking(true);
-            try { b.addDisallowedApplication(getPackageName()); } catch (Exception ignored) { }
             try { b.addDisallowedApplication("com.google.android.projection.gearhead"); } catch (Exception ignored) { }
             if (android.os.Build.VERSION.SDK_INT >= 29) b.setMetered(false);
             tun = b.establish();
@@ -103,7 +103,7 @@ public class PixebVpn extends VpnService {
             up = true;
             answered = 0;
             forwarded = 0;
-            AaLink.log("VPN actif : adresse fixe " + VIP + " (seule cette adresse est captée)");
+            AaLink.log("VPN actif : adresse fixe " + VIP + " (bloc /24, tout le trafic, Android Auto exclu)");
             final ParcelFileDescriptor mine = tun;
             vipBytes = java.net.InetAddress.getByName(VIP).getAddress();
             tunOut = new java.io.FileOutputStream(mine.getFileDescriptor());
@@ -116,7 +116,7 @@ public class PixebVpn extends VpnService {
                         if (n < 20) continue;
                         answered++;
                         if (answered <= 40) AaLink.log("VPN paquet " + answered + " : " + describe(buf, n));
-                        packet(buf, n);
+                        // Essai façon TaaDa : rien n'est traité, l'adresse sert seulement à rendre le téléphone joignable
                     }
                 } catch (Exception ignored) { }
             }, "carx-vpn");
