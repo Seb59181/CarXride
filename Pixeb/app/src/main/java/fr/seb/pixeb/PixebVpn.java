@@ -113,8 +113,9 @@ public class PixebVpn extends VpnService {
                 try (FileInputStream in = new FileInputStream(mine.getFileDescriptor())) {
                     int n;
                     while (tun == mine && (n = in.read(buf)) >= 0) {
-                        if (n < 40) continue;
+                        if (n < 20) continue;
                         answered++;
+                        if (answered <= 40) AaLink.log("VPN paquet " + answered + " : " + describe(buf, n));
                         packet(buf, n);
                     }
                 } catch (Exception ignored) { }
@@ -342,6 +343,26 @@ public class PixebVpn extends VpnService {
             java.io.FileOutputStream o = tunOut;
             if (o != null) synchronized (o) { o.write(p); }
         } catch (Exception ignored) { }
+    }
+
+    /** Résumé lisible d'un paquet (diagnostic). */
+    private static String describe(byte[] p, int n) {
+        int v = (p[0] & 0xff) >> 4;
+        if (v == 6) return "IPv6, " + n + " octets";
+        if (v != 4) return "version " + v + ", " + n + " octets";
+        int ihl = (p[0] & 15) * 4, pr = p[9] & 0xff;
+        String src = (p[12] & 0xff) + "." + (p[13] & 0xff) + "." + (p[14] & 0xff) + "." + (p[15] & 0xff);
+        String dst = (p[16] & 0xff) + "." + (p[17] & 0xff) + "." + (p[18] & 0xff) + "." + (p[19] & 0xff);
+        String r = (pr == 6 ? "TCP " : pr == 17 ? "UDP " : pr == 1 ? "ICMP " : "proto " + pr + " ") + src;
+        if ((pr == 6 || pr == 17) && n >= ihl + 4) {
+            int sp = ((p[ihl] & 0xff) << 8) | (p[ihl + 1] & 0xff), dp = ((p[ihl + 2] & 0xff) << 8) | (p[ihl + 3] & 0xff);
+            r += ":" + sp + " → " + dst + ":" + dp;
+            if (pr == 6 && n >= ihl + 14) {
+                int fl = p[ihl + 13] & 0xff;
+                r += " [" + ((fl & 2) != 0 ? "S" : "") + ((fl & 16) != 0 ? "A" : "") + ((fl & 1) != 0 ? "F" : "") + ((fl & 4) != 0 ? "R" : "") + ((fl & 8) != 0 ? "P" : "") + "]";
+            }
+        } else r += " → " + dst;
+        return r + ", " + n + " octets";
     }
 
     private void close() {
