@@ -513,13 +513,15 @@ public class PixebService extends Service implements AaLink.Listener {
     }
 
     private static String published = "";
+    private static long publishedAt = 0;
 
     /** Publie l'adresse actuelle du partage (ex. 10-60-166-176) pour que la page la retrouve. */
     private void publishHost() {
         byte[] ip = hotspotIp();
         if (ip == null) return;
         String h = (ip[0] & 0xff) + "-" + (ip[1] & 0xff) + "-" + (ip[2] & 0xff) + "-" + (ip[3] & 0xff);
-        if (h.equals(published)) return;
+        // ntfy.sh ne garde les messages que 12 h : on republie au moins toutes les 30 min
+        if (h.equals(published) && System.currentTimeMillis() - publishedAt < 30 * 60 * 1000) return;
         try {
             java.net.HttpURLConnection u = (java.net.HttpURLConnection)
                     new java.net.URL("https://ntfy.sh/carxride-" + webId(this)).openConnection();
@@ -531,7 +533,7 @@ public class PixebService extends Service implements AaLink.Listener {
             u.getOutputStream().write(h.getBytes(StandardCharsets.UTF_8));
             int code = u.getResponseCode();
             u.disconnect();
-            if (code == 200) { published = h; AaLink.log("Adresse publiée pour la page : " + h); }
+            if (code == 200) { published = h; publishedAt = System.currentTimeMillis(); AaLink.log("Adresse publiée pour la page : " + h); }
             else AaLink.log("Publication de l'adresse refusée (" + code + ")");
         } catch (Exception e) {
             AaLink.log("Publication de l'adresse impossible : " + e.getMessage());

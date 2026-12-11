@@ -67,7 +67,7 @@ function setHost(h){HH=h;keep('cx_h',h);BASE='https://'+h+'.local-ip.sh:8443';WS
 function resolve(next){
   if(!REMOTE){next();return}
   if(!ID){if(HH)setHost(HH);next();return}
-  fetch('https://ntfy.sh/carxride-'+ID+'/json?poll=1&since=7d').then(function(r){return r.text()}).then(function(t){
+  fetch('https://ntfy.sh/carxride-'+ID+'/json?poll=1&since=all').then(function(r){return r.text()}).then(function(t){
     var last='';t.split('\n').forEach(function(l){try{var m=JSON.parse(l);if(m.event==='message'&&/^[0-9-]+$/.test(m.message))last=m.message}catch(x){}});
     if(last)setHost(last);else if(HH)setHost(HH);next();
   }).catch(function(){if(HH)setHost(HH);next()});
