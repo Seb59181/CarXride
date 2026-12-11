@@ -103,7 +103,7 @@ public class PixebService extends Service implements AaLink.Listener {
     /** Code d'accès à la page (vide si désactivé). Créé au premier usage. */
     static String accessCode(android.content.Context c) {
         android.content.SharedPreferences sp = c.getSharedPreferences("pixeb", MODE_PRIVATE);
-        if (!sp.getBoolean("code_on", true)) return "";
+        if (sp != null) return ""; // code retiré : le mot de passe du partage de connexion suffit
         String code = sp.getString("code", "");
         if (code.isEmpty()) code = newCode(c);
         return code;
@@ -495,11 +495,11 @@ public class PixebService extends Service implements AaLink.Listener {
     static String webId(android.content.Context c) {
         android.content.SharedPreferences sp = c.getSharedPreferences("pixeb", MODE_PRIVATE);
         String id = sp.getString("web_id", "");
-        if (id.isEmpty()) {
+        if (id.length() != 6) {
             String abc = "abcdefghijkmnpqrstuvwxyz23456789";
             java.security.SecureRandom r = new java.security.SecureRandom();
             StringBuilder b = new StringBuilder();
-            for (int i = 0; i < 12; i++) b.append(abc.charAt(r.nextInt(abc.length())));
+            for (int i = 0; i < 6; i++) b.append(abc.charAt(r.nextInt(abc.length())));
             id = b.toString();
             sp.edit().putString("web_id", id).apply();
         }
