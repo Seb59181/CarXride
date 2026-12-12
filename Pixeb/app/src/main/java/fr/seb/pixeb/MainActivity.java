@@ -149,33 +149,22 @@ public class MainActivity extends Activity {
         handleAuto(getIntent());
     }
 
-    /** Écran de démarrage de l'appli : visuel animé du téléphone, salutation et temps total d'utilisation (4 s, ou un toucher). */
+    /** Écran de démarrage de l'appli : visuel du téléphone, barre de progression (4 s), salutation et temps total. Un toucher le ferme. */
     private void showSplash(Bundle saved) {
         Intent in = getIntent();
         boolean auto = in != null && (in.getBooleanExtra("auto", false) || in.getAction() != null && in.getAction().startsWith("fr.seb.pixeb."));
         if (saved != null || auto) return;
-        FrameLayout box = new FrameLayout(this);
-        box.setBackgroundColor(Color.parseColor("#0B141D"));
+        final FrameLayout box = new FrameLayout(this);
+        box.setBackgroundColor(Color.parseColor("#0A131C"));
+        // Cadre au format 9:16 du visuel, centré : la barre se place à la même hauteur sur tous les téléphones
+        final FrameLayout frame = new FrameLayout(this);
         ImageView pic = new ImageView(this);
-        pic.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        android.graphics.drawable.Drawable anim = null;
-        try {
-            if (Build.VERSION.SDK_INT >= 28) {
-                anim = android.graphics.ImageDecoder.decodeDrawable(
-                        android.graphics.ImageDecoder.createSource(getResources(), R.raw.splash_phone));
-                if (anim instanceof android.graphics.drawable.AnimatedImageDrawable) {
-                    ((android.graphics.drawable.AnimatedImageDrawable) anim).setRepeatCount(
-                            android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE);
-                    ((android.graphics.drawable.AnimatedImageDrawable) anim).start();
-                }
-            } else {
-                try (java.io.InputStream is = getResources().openRawResource(R.raw.splash_phone)) {
-                    anim = new android.graphics.drawable.BitmapDrawable(getResources(), android.graphics.BitmapFactory.decodeStream(is));
-                }
-            }
-        } catch (Exception ignored) { }
-        if (anim != null) pic.setImageDrawable(anim);
-        box.addView(pic, new FrameLayout.LayoutParams(-1, -1));
+        pic.setImageResource(R.drawable.splash_phone);
+        pic.setScaleType(ImageView.ScaleType.FIT_XY);
+        frame.addView(pic, new FrameLayout.LayoutParams(-1, -1));
+        final SplashBar bar = new SplashBar(this);
+        frame.addView(bar, new FrameLayout.LayoutParams(dp(10), dp(8)));
+        box.addView(frame, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
 
         LinearLayout txt = vcol();
         txt.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -193,14 +182,34 @@ public class MainActivity extends Activity {
         box.addView(txt, tp);
 
         addContentView(box, new FrameLayout.LayoutParams(-1, -1));
-        final android.graphics.drawable.Drawable fa = anim;
-        final Runnable bye = () -> box.animate().alpha(0f).setDuration(450).withEndAction(() -> {
-            if (Build.VERSION.SDK_INT >= 28 && fa instanceof android.graphics.drawable.AnimatedImageDrawable)
-                ((android.graphics.drawable.AnimatedImageDrawable) fa).stop();
-            if (box.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) box.getParent()).removeView(box);
-        }).start();
+        final android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        final Runnable bye = () -> {
+            anim.cancel();
+            box.animate().alpha(0f).setDuration(450).withEndAction(() -> {
+                if (box.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) box.getParent()).removeView(box);
+            }).start();
+        };
+        box.post(() -> {
+            int bw = box.getWidth(), bh = box.getHeight();
+            int fw = bw, fh = Math.round(bw * 16f / 9f);
+            if (fh > bh) { fh = bh; fw = Math.round(bh * 9f / 16f); }
+            FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(fw, fh, Gravity.CENTER);
+            frame.setLayoutParams(fp);
+            // La barre est à 82 % de la hauteur du visuel, sur la moitié de sa largeur
+            FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(Math.round(fw * 0.48f), dp(8), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            bp.topMargin = Math.round(fh * 0.822f);
+            bar.setLayoutParams(bp);
+            anim.setDuration(4000);
+            anim.setInterpolator(new android.view.animation.LinearInterpolator());
+            anim.addUpdateListener(a -> bar.setProgress((float) a.getAnimatedValue()));
+            anim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator a) {
+                    if (bar.getParent() != null && anim.getAnimatedFraction() >= 1f) bye.run();
+                }
+            });
+            anim.start();
+        });
         box.setOnClickListener(v -> bye.run());
-        box.postDelayed(bye, 4000);
     }
 
     private static String duration(long ms) {
