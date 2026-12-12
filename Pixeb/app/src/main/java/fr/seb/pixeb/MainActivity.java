@@ -723,16 +723,7 @@ public class MainActivity extends Activity {
         totalSet = text("", 13, INK, false);
         totalSet.setPadding(0, dp(6), 0, dp(10));
         tc.addView(totalSet);
-        TextView rz = smallAction("Remettre à zéro", v -> new AlertDialog.Builder(this)
-                .setMessage("Remettre les compteurs à zéro ?")
-                .setPositiveButton("Remettre à zéro", (d, w) -> {
-                    PixebService.sessionMs = 0;
-                    PixebService.totalMs = 0;
-                    sp.edit().putLong("total_ms", 0).apply();
-                    refresh();
-                })
-                .setNegativeButton("Annuler", null).show());
-        tc.addView(rz, new LinearLayout.LayoutParams(-2, -2));
+        // Le temps total ne se remet plus à zéro : il est affiché à la voiture à chaque connexion
 
         codeTxt = text("", 13, INK, false); // code d'accès retiré : le mot de passe du partage de connexion suffit
 
