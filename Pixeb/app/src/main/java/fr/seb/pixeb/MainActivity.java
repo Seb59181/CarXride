@@ -149,35 +149,54 @@ public class MainActivity extends Activity {
         handleAuto(getIntent());
     }
 
-    /** Écran de démarrage de l'appli : icône, salutation selon l'heure et temps total d'utilisation (4 s, ou un toucher). */
+    /** Écran de démarrage de l'appli : visuel animé du téléphone, salutation et temps total d'utilisation (4 s, ou un toucher). */
     private void showSplash(Bundle saved) {
         Intent in = getIntent();
         boolean auto = in != null && (in.getBooleanExtra("auto", false) || in.getAction() != null && in.getAction().startsWith("fr.seb.pixeb."));
         if (saved != null || auto) return;
-        LinearLayout box = vcol();
-        box.setGravity(Gravity.CENTER);
-        box.setBackgroundColor(BG);
-        ImageView ic = new ImageView(this);
-        ic.setImageResource(R.drawable.logo);
-        ic.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        ic.setBackground(round(CARD, 28, 0, 0));
-        ic.setClipToOutline(true);
-        box.addView(ic, new LinearLayout.LayoutParams(dp(120), dp(120)));
+        FrameLayout box = new FrameLayout(this);
+        box.setBackgroundColor(Color.parseColor("#0B141D"));
+        ImageView pic = new ImageView(this);
+        pic.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        android.graphics.drawable.Drawable anim = null;
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                anim = android.graphics.ImageDecoder.decodeDrawable(
+                        android.graphics.ImageDecoder.createSource(getResources(), R.raw.splash_phone));
+                if (anim instanceof android.graphics.drawable.AnimatedImageDrawable) {
+                    ((android.graphics.drawable.AnimatedImageDrawable) anim).setRepeatCount(
+                            android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE);
+                    ((android.graphics.drawable.AnimatedImageDrawable) anim).start();
+                }
+            } else {
+                try (java.io.InputStream is = getResources().openRawResource(R.raw.splash_phone)) {
+                    anim = new android.graphics.drawable.BitmapDrawable(getResources(), android.graphics.BitmapFactory.decodeStream(is));
+                }
+            }
+        } catch (Exception ignored) { }
+        if (anim != null) pic.setImageDrawable(anim);
+        box.addView(pic, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout txt = vcol();
+        txt.setGravity(Gravity.CENTER_HORIZONTAL);
         int hr = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
-        TextView hi = text(hr >= 5 && hr < 12 ? "Bonjour" : hr >= 12 && hr < 18 ? "Bonne après-midi" : "Bonsoir", 30, INK, true);
+        TextView hi = text(hr >= 5 && hr < 12 ? "Bonjour" : hr >= 12 && hr < 18 ? "Bonne après-midi" : "Bonsoir", 26, INK, true);
         hi.setGravity(Gravity.CENTER);
-        hi.setPadding(0, dp(26), 0, dp(8));
-        box.addView(hi);
+        txt.addView(hi);
         long total = PixebService.running ? PixebService.totalMs : sp.getLong("total_ms", PixebService.totalMs);
-        TextView up = text("Vous avez utilisé CarXride pendant", 14, MUTE, false);
+        TextView up = text("Vous avez utilisé CarXride pendant " + duration(total), 13, Color.parseColor("#9FB4C8"), false);
         up.setGravity(Gravity.CENTER);
-        box.addView(up);
-        TextView tt = text(duration(total), 22, Color.parseColor("#67E8F9"), true);
-        tt.setGravity(Gravity.CENTER);
-        tt.setPadding(0, dp(4), 0, 0);
-        box.addView(tt);
+        up.setPadding(dp(24), dp(6), dp(24), 0);
+        txt.addView(up);
+        FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
+        tp.topMargin = dp(64);
+        box.addView(txt, tp);
+
         addContentView(box, new FrameLayout.LayoutParams(-1, -1));
+        final android.graphics.drawable.Drawable fa = anim;
         final Runnable bye = () -> box.animate().alpha(0f).setDuration(450).withEndAction(() -> {
+            if (Build.VERSION.SDK_INT >= 28 && fa instanceof android.graphics.drawable.AnimatedImageDrawable)
+                ((android.graphics.drawable.AnimatedImageDrawable) fa).stop();
             if (box.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) box.getParent()).removeView(box);
         }).start();
         box.setOnClickListener(v -> bye.run());
