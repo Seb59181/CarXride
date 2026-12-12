@@ -404,9 +404,9 @@ public class PixebService extends Service implements AaLink.Listener {
         String warn = "";
         if (hot >= 2) warn = hot >= 3 ? "Téléphone très chaud : résolution réduite" : "Le téléphone chauffe";
         if (batt >= 0 && batt < 15 && !charging) warn = (warn.isEmpty() ? "" : warn + " • ") + "Batterie du téléphone faible : " + batt + " %";
-        return String.format(Locale.US, "{\"q\":%b,\"s\":%s,\"c\":%b,\"b\":%d,\"m\":%d,\"w\":%d,\"h\":%d,\"x\":%s}",
+        return String.format(Locale.US, "{\"q\":%b,\"s\":%s,\"c\":%b,\"b\":%d,\"m\":%d,\"w\":%d,\"h\":%d,\"x\":%s,\"t\":%d}",
                 getSharedPreferences("pixeb", MODE_PRIVATE).getBoolean("quality", false), quote(aaStatus), aaConnected, batt,
-                AaLink.margin, AaLink.W, AaLink.H, quote(warn));
+                AaLink.margin, AaLink.W, AaLink.H, quote(warn), totalMs);
     }
 
     // ------------------------------------------------------- chaleur du téléphone
