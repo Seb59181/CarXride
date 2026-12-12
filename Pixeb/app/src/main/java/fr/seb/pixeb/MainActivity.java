@@ -149,21 +149,47 @@ public class MainActivity extends Activity {
         handleAuto(getIntent());
     }
 
-    /** Écran de démarrage : l'image CarXride 1,6 s à l'ouverture de l'appli (pas quand le Bluetooth la lance en arrière-plan). */
+    /** Écran de démarrage de l'appli : icône, salutation selon l'heure et temps total d'utilisation (4 s, ou un toucher). */
     private void showSplash(Bundle saved) {
         Intent in = getIntent();
         boolean auto = in != null && (in.getBooleanExtra("auto", false) || in.getAction() != null && in.getAction().startsWith("fr.seb.pixeb."));
         if (saved != null || auto) return;
-        final ImageView sp = new ImageView(this);
-        sp.setImageResource(R.drawable.splash);
-        sp.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        sp.setBackgroundColor(Color.parseColor("#0C151E"));
-        addContentView(sp, new FrameLayout.LayoutParams(-1, -1));
-        final Runnable bye = () -> sp.animate().alpha(0f).setDuration(450).withEndAction(() -> {
-            if (sp.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) sp.getParent()).removeView(sp);
+        LinearLayout box = vcol();
+        box.setGravity(Gravity.CENTER);
+        box.setBackgroundColor(BG);
+        ImageView ic = new ImageView(this);
+        ic.setImageResource(R.drawable.logo);
+        ic.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        ic.setBackground(round(CARD, 28, 0, 0));
+        ic.setClipToOutline(true);
+        box.addView(ic, new LinearLayout.LayoutParams(dp(120), dp(120)));
+        int hr = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        TextView hi = text(hr >= 5 && hr < 12 ? "Bonjour" : hr >= 12 && hr < 18 ? "Bonne après-midi" : "Bonsoir", 30, INK, true);
+        hi.setGravity(Gravity.CENTER);
+        hi.setPadding(0, dp(26), 0, dp(8));
+        box.addView(hi);
+        long total = PixebService.running ? PixebService.totalMs : sp.getLong("total_ms", PixebService.totalMs);
+        TextView up = text("Vous avez utilisé CarXride pendant", 14, MUTE, false);
+        up.setGravity(Gravity.CENTER);
+        box.addView(up);
+        TextView tt = text(duration(total), 22, Color.parseColor("#67E8F9"), true);
+        tt.setGravity(Gravity.CENTER);
+        tt.setPadding(0, dp(4), 0, 0);
+        box.addView(tt);
+        addContentView(box, new FrameLayout.LayoutParams(-1, -1));
+        final Runnable bye = () -> box.animate().alpha(0f).setDuration(450).withEndAction(() -> {
+            if (box.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) box.getParent()).removeView(box);
         }).start();
-        sp.setOnClickListener(v -> bye.run());
-        sp.postDelayed(bye, 1600);
+        box.setOnClickListener(v -> bye.run());
+        box.postDelayed(bye, 4000);
+    }
+
+    private static String duration(long ms) {
+        long m = ms / 60000, h = m / 60, d = h / 24;
+        if (m < 1) return "moins d'une minute";
+        if (h < 1) return m + " min";
+        if (d < 1) return h + " h " + (m % 60) + " min";
+        return d + " j " + (h % 24) + " h";
     }
 
     @Override
