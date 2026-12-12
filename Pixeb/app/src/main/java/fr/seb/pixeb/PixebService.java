@@ -514,6 +514,7 @@ public class PixebService extends Service implements AaLink.Listener {
 
     private static String published = "";
     private static long publishedAt = 0;
+    private static volatile long stopPostedAt = 0;
 
     /** Publie l'adresse actuelle du partage (ex. 10-60-166-176) pour que la page la retrouve. */
     private void publishHost() {
@@ -521,22 +522,32 @@ public class PixebService extends Service implements AaLink.Listener {
         if (ip == null) return;
         String h = (ip[0] & 0xff) + "-" + (ip[1] & 0xff) + "-" + (ip[2] & 0xff) + "-" + (ip[3] & 0xff);
         // ntfy.sh ne garde les messages que 12 h : on republie au moins toutes les 30 min
-        if (h.equals(published) && System.currentTimeMillis() - publishedAt < 30 * 60 * 1000) return;
+        // (et aussi si un « arrêté » a été publié après notre adresse, en cas d'arrêt et redémarrage rapides)
+        if (h.equals(published) && System.currentTimeMillis() - publishedAt < 30 * 60 * 1000 && stopPostedAt < publishedAt) return;
         try {
-            java.net.HttpURLConnection u = (java.net.HttpURLConnection)
-                    new java.net.URL("https://ntfy.sh/carxride-" + webId(this)).openConnection();
+            int code = post("https://ntfy.sh/carxride-" + webId(this), h);
+            if (code == 200) { published = h; publishedAt = System.currentTimeMillis(); AaLink.log("Adresse publiée pour la page : " + h); }
+            else AaLink.log(code < 0 ? "Publication de l'adresse impossible (pas d'internet ?)" : "Publication de l'adresse refusée (" + code + ")");
+        } catch (Exception e) {
+            AaLink.log("Publication de l'adresse impossible : " + e.getMessage());
+        }
+    }
+
+    /** Envoie un message court sur ntfy.sh (« 10-60-166-176 », ou « 0 » quand CarXride s'arrête). */
+    private static int post(String url, String msg) {
+        try {
+            java.net.HttpURLConnection u = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
             u.setConnectTimeout(8000);
             u.setReadTimeout(8000);
             u.setDoOutput(true);
             u.setRequestMethod("POST");
             u.setRequestProperty("Cache", "yes");
-            u.getOutputStream().write(h.getBytes(StandardCharsets.UTF_8));
+            u.getOutputStream().write(msg.getBytes(StandardCharsets.UTF_8));
             int code = u.getResponseCode();
             u.disconnect();
-            if (code == 200) { published = h; publishedAt = System.currentTimeMillis(); AaLink.log("Adresse publiée pour la page : " + h); }
-            else AaLink.log("Publication de l'adresse refusée (" + code + ")");
+            return code;
         } catch (Exception e) {
-            AaLink.log("Publication de l'adresse impossible : " + e.getMessage());
+            return -1;
         }
     }
 
@@ -654,7 +665,8 @@ public class PixebService extends Service implements AaLink.Listener {
         final OutputStream out;
         final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>();
         volatile boolean open = true;
-        volatile int queued = 0;
+        /** Octets en attente d'envoi : modifié par plusieurs fils, toujours sous le verrou de ce client. */
+        private long queued = 0;
         volatile String closeWhy = null;
 
         Client(Socket s, InputStream in, OutputStream out) {
@@ -702,22 +714,27 @@ public class PixebService extends Service implements AaLink.Listener {
 
         private void enqueue(byte[] f) {
             if (!open) return;
+            long q;
+            synchronized (this) { q = queued; }
             // Écran trop lent : on vide et on repart de la dernière image clé
-            if (queued > 2_000_000) slow();
-            if (queued > 8_000_000) {
+            if (q > 2_000_000) slow();
+            if (q > 8_000_000) {
                 AaLink.log("réseau trop lent vers le navigateur : images sautées");
-                queue.clear();
-                queued = 0;
-                synchronized (vlock) {
-                    if (config != null) push(frame(2, config));
-                    for (byte[] g : gop) push(frame(2, g));
+                synchronized (this) {
+                    java.util.ArrayList<byte[]> drop = new java.util.ArrayList<>();
+                    queue.drainTo(drop);
+                    for (byte[] d : drop) queued -= d.length;
+                    synchronized (vlock) {
+                        if (config != null) push(frame(2, config));
+                        for (byte[] g : gop) push(frame(2, g));
+                    }
                 }
                 return;
             }
             push(f);
         }
 
-        private void push(byte[] f) {
+        private synchronized void push(byte[] f) {
             queued += f.length;
             queue.offer(f);
         }
@@ -727,7 +744,7 @@ public class PixebService extends Service implements AaLink.Listener {
                 while (open) {
                     byte[] f = queue.take();
                     if (f.length == 0) break;
-                    queued -= f.length;
+                    synchronized (this) { queued -= f.length; }
                     out.write(f);
                     if (queue.isEmpty()) out.flush();
                 }
@@ -833,6 +850,10 @@ public class PixebService extends Service implements AaLink.Listener {
         CarWidget.update(this);
         PixebVpn.stop(this);
         try { if (tlsServer != null) tlsServer.close(); } catch (Exception ignored) { }
+        // Prévient la page que CarXride est arrêté (elle attendra au lieu d'ouvrir une adresse morte)
+        final String topic = "https://ntfy.sh/carxride-" + webId(this);
+        new Thread(() -> { post(topic, "0"); stopPostedAt = System.currentTimeMillis(); }, "carx-unpublish").start();
+        published = "";
         aaConnected = false;
         if (aa != null) aa.stop();
         for (Client c : wsClients) { c.open = false; try { c.sock.close(); } catch (Exception ignored) { } }
