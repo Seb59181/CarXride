@@ -857,6 +857,16 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lgp = new LinearLayout.LayoutParams(-1, -2);
         lgp.topMargin = dp(14);
         col.addView(log, lgp);
+
+        // 7. Diagnostic complet : autotest du chemin suivi par la voiture
+        TextView dg = text("Diagnostic complet (autotest)", 14, Color.parseColor("#E2E8F0"), true);
+        dg.setGravity(Gravity.CENTER);
+        dg.setPadding(0, dp(15), 0, dp(15));
+        dg.setBackground(round(CARD, 16, 1, BORDER));
+        dg.setOnClickListener(v -> showDiag());
+        LinearLayout.LayoutParams dgp = new LinearLayout.LayoutParams(-1, -2);
+        dgp.topMargin = dp(10);
+        col.addView(dg, dgp);
         return col;
     }
 
@@ -1330,6 +1340,38 @@ public class MainActivity extends Activity {
                     startActivity(Intent.createChooser(send, "Partager le journal"));
                 })
                 .show();
+    }
+
+    // ------------------------------------------------------------------ diagnostic complet
+
+    /** Lance l'autotest et affiche le résultat ligne par ligne (✔ bon, ✖ problème, • info). */
+    private void showDiag() {
+        ScrollView sv = new ScrollView(this);
+        final TextView t = text("Test en cours…", 12, Color.parseColor("#CBD5E1"), false);
+        t.setTypeface(Typeface.MONOSPACE);
+        t.setTextIsSelectable(true);
+        t.setPadding(dp(18), dp(12), dp(18), dp(12));
+        sv.addView(t);
+        final String[] report = {""};
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("Diagnostic CarXride")
+                .setView(sv)
+                .setPositiveButton("Fermer", null)
+                .setNeutralButton("Copier", null)
+                .setNegativeButton("Partager", (x, w) -> {
+                    Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_SUBJECT, "Diagnostic CarXride")
+                            .putExtra(Intent.EXTRA_TEXT, report[0] + "\n\n--- Journal ---\n" + AaLink.logText());
+                    startActivity(Intent.createChooser(send, "Partager le diagnostic"));
+                })
+                .show();
+        d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> copy(report[0] + "\n\n--- Journal ---\n" + AaLink.logText()));
+        new Thread(() -> {
+            StringBuilder r = new StringBuilder();
+            Runnable push = () -> { String x = r.toString(); report[0] = x; runOnUiThread(() -> t.setText(x)); };
+            Diag.run(this, r, push);
+            push.run();
+        }, "carx-diag").start();
     }
 
     // ================================================================== actions

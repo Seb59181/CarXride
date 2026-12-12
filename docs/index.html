@@ -23,7 +23,21 @@ video,canvas{position:absolute;left:0;top:0;background:#000;pointer-events:none}
 #rec{position:absolute;left:50%;top:14px;transform:translateX(-50%);z-index:6;background:rgba(11,15,23,.85);color:#67e8f9;font-size:15px;padding:8px 16px;border-radius:20px}
 #fs{position:absolute;right:8px;top:8px;z-index:5;width:44px;height:44px;border-radius:12px;border:0;background:rgba(0,0,0,.35);color:#fff;opacity:.5}
 #fs svg{width:28px;height:28px;fill:currentColor}
-#info{position:absolute;right:10px;bottom:6px;z-index:5;font-size:12px;color:#8a949d;opacity:.6}
+#info{position:absolute;right:10px;bottom:6px;z-index:5;font-size:12px;color:#8a949d;opacity:.6;padding:6px}
+#dgbtn{position:absolute;right:14px;bottom:14px;z-index:7;border:0;border-radius:16px;padding:10px 16px;font:600 15px system-ui,sans-serif;color:#cbd5e1;background:rgba(15,23,42,.8)}
+#diag{position:absolute;inset:0;z-index:20;background:rgba(3,7,13,.97);overflow:auto;-webkit-user-select:text;user-select:text;touch-action:pan-y}
+#dgbox{max-width:1100px;margin:0 auto;padding:18px 22px 40px;font:16px/1.35 system-ui,sans-serif}
+#dghead{display:flex;align-items:center;gap:10px;position:sticky;top:0;background:#03070d;padding:8px 0 12px;z-index:1}
+#dghead b{font-size:22px;flex:1}
+#dghead button,.dgb{border:0;border-radius:12px;padding:10px 16px;font:600 15px system-ui,sans-serif;color:#fff;background:#1e3a5f}
+#dghead button.x{background:#7f1d1d}
+#diag h3{margin:16px 0 6px;font-size:15px;color:#67e8f9;text-transform:uppercase;letter-spacing:.5px}
+.dr{display:flex;gap:10px;padding:5px 0;border-bottom:1px solid #111a26}
+.dr i{font-style:normal;width:22px;text-align:center;flex:none}
+.dr span{width:270px;flex:none;color:#94a3b8}
+.dr em{font-style:normal;color:#e2e8f0;word-break:break-all}
+.ok i{color:#22c55e}.ko i{color:#f43f5e}.wt i{color:#fbbf24}.in i{color:#64748b}
+#diag pre{white-space:pre-wrap;font:12px/1.35 ui-monospace,monospace;color:#cbd5e1;background:#0b1220;border-radius:10px;padding:10px;max-height:340px;overflow:auto}
 .hide{display:none!important}
 </style>
 </head>
@@ -36,12 +50,16 @@ video,canvas{position:absolute;left:0;top:0;background:#000;pointer-events:none}
     <div id="wait">
       <img src="splash.jpg" alt="CarXride">
       <div id="msg"><span class="spin"></span>Connexion au téléphone…</div>
+      <button id="dgbtn">Diagnostic</button>
     </div>
+    <div id="diag" class="hide"><div id="dgbox">
+      <div id="dghead"><b>Diagnostic CarXride</b><button id="dgre">Actualiser</button><button id="dgx" class="x">Fermer</button></div>
+      <div id="dgbody"></div>
+    </div></div>
     <div id="q" class="hide"><i id="qd"></i><span id="qt"></span></div>
     <div id="warn" class="hide"></div>
     <div id="rec" class="hide"><span class="spin"></span>Reconnexion…</div>
 </main>
-<script src="jmuxer.min.js"></script>
 <script>
 (function(){
 // Deux rôles pour cette même page :
@@ -57,9 +75,9 @@ ID=LAUNCHER?keep('cx_id',PRM.get('id')||''):(PRM.get('id')||'');
 /** Dernier message publié par le téléphone : « 10-60-166-176 », « 0 » (arrêté) ou '' (rien). */
 function lastHost(cb){
   fetch('https://ntfy.sh/carxride-'+ID+'/json?poll=1&since=all',{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){
-    var last='';t.split('\n').forEach(function(l){try{var m=JSON.parse(l);if(m.event==='message'&&/^[0-9-]+$/.test(m.message))last=m.message}catch(x){}});
-    cb(last,true);
-  }).catch(function(){cb('',false)});
+    var last='',at=0;t.split('\n').forEach(function(l){try{var m=JSON.parse(l);if(m.event==='message'&&/^[0-9-]+$/.test(m.message)){last=m.message;at=m.time||0}}catch(x){}});
+    D.ntfy={ok:true,h:last,at:at,when:Date.now()};cb(last,true,at);
+  }).catch(function(e){D.ntfy={ok:false,err:String(e&&e.message||e),when:Date.now()};cb('',false,0)});
 }
 function phoneUrl(h){return 'https://'+h+'.local-ip.sh:8443/?id='+encodeURIComponent(ID)}
 
@@ -70,6 +88,8 @@ let lay={sc:1,cx:0,cy:0};
 const v=document.getElementById('v'),stage=document.getElementById('stage'),wait=document.getElementById('wait'),
       msg=document.getElementById('msg'),dot=document.getElementById('dot'),batt=document.getElementById('batt');
 let ws=null,mux=null,connected=false,gotVideo=false;
+// Compteurs du diagnostic
+const D={t0:Date.now(),wsOpen:0,wsClose:0,lastClose:'',rx:0,drawn:0,decErr:'',decErrN:0,firstImg:0,fps:0,ntfy:null,status:''};
 
 
 function newMux(){
@@ -107,12 +127,12 @@ function newDec(){
         if(cv.width!==f.displayWidth||cv.height!==f.displayHeight){cv.width=f.displayWidth;cv.height=f.displayHeight}
         c2d.drawImage(f,0,0);
         const t0=sent.get(f.timestamp);if(t0!==undefined){lagSum+=performance.now()-t0;lagN++;sent.delete(f.timestamp)}
-        f.close();wcDrawn=true;
+        f.close();wcDrawn=true;D.drawn++;if(!D.firstImg)D.firstImg=Date.now();
         if(!gotVideo||lostT){gotVideo=true;show()}
       },
-      error:function(e){
+      error:function(e){D.decErrN++;D.decErr=String(e&&e.message||e);
         // Jamais réussi : ce navigateur ne sait pas décoder, on passe au lecteur vidéo. Sinon on repart d'une image clé.
-        if(!wcDrawn){useWC=false;cv.classList.add('hide');v.classList.remove('hide');newMux()}
+        if(!wcDrawn){useWC=false;cv.classList.add('hide');v.classList.remove('hide');loadMux(newMux)}
         newDec();try{if(ws)ws.close()}catch(x){}
       }});
   }catch(x){useWC=false;cv.classList.add('hide');v.classList.remove('hide')}
@@ -129,7 +149,7 @@ function feed(u){
     if(!key&&!n.t.has(1))return;
   }
   if(!codec||!dec)return;
-  if(dec.state==='unconfigured'){try{dec.configure({codec:codec,optimizeForLatency:true})}catch(x){useWC=false;cv.classList.add('hide');v.classList.remove('hide');newMux();return}}
+  if(dec.state==='unconfigured'){try{dec.configure({codec:codec,optimizeForLatency:true})}catch(x){useWC=false;cv.classList.add('hide');v.classList.remove('hide');loadMux(newMux);return}}
   if(needKey&&!key)return;
   let data=u;
   if(key&&n.sps<0){if(!cfg)return;data=new Uint8Array(cfg.length+u.length);data.set(cfg,0);data.set(u,cfg.length)}
@@ -140,7 +160,7 @@ function feed(u){
   ts+=33333;
 }
 if(!useWC){cv.classList.add('hide');v.classList.remove('hide')}
-function resetVideo(){const g=gotVideo;if(useWC)newDec();else newMux();gotVideo=g}
+function resetVideo(){const g=gotVideo;if(useWC)newDec();else if(window.JMuxer)newMux();gotVideo=g}
 
 // Garde la vidéo au plus près du direct
 setInterval(function(){
@@ -169,7 +189,7 @@ function connect(){
   let opened=false;
   ws=new WebSocket(WSB+'/ws'+QS);
   ws.binaryType='arraybuffer';
-  ws.onopen=function(){opened=true;fails=0;resetVideo();sendSize();audioSent=false;audioReady()};
+  ws.onopen=function(){D.wsOpen++;opened=true;fails=0;resetVideo();sendSize();audioSent=false;audioReady()};
   ws.onmessage=function(e){
     if(typeof e.data==='string'){
       try{const s=JSON.parse(e.data);
@@ -177,7 +197,7 @@ function connect(){
         if(typeof s.w==='number'&&s.w>0){W=s.w;H=s.h;CH=H}
         if(typeof s.m==='number'){MX=s.m/2;CW=W-s.m;layout()}
         showQ=!!s.q;qEl.classList.toggle('hide',!showQ);setWarn(s.x);
-        setMsg(s.s||'');dot.classList.toggle('on',connected);
+        D.status=s.s||'';setMsg(s.s||'');dot.classList.toggle('on',connected);
         batt.textContent=s.b>=0?s.b+' %':'';
         if(!connected&&was)resetVideo();
         show();
@@ -186,16 +206,17 @@ function connect(){
     }
     const u8=new Uint8Array(e.data);
     if(u8.length>5&&u8[0]===65&&u8[1]===85){playPcm(u8);return}
-    frames++;
+    frames++;D.rx++;if(!useWC){D.drawn++;if(!D.firstImg)D.firstImg=Date.now()}
     feed(u8);
   };
-  ws.onclose=function(){
+  ws.onclose=function(e){
+    D.wsClose++;D.lastClose=(e&&e.code||'')+(e&&e.reason?' '+e.reason:'')+' à '+new Date().toLocaleTimeString();
     connected=false;dot.classList.remove('on');setMsg('Téléphone injoignable… (CarXride démarré ? Wi-Fi du téléphone ?)');show();
     if(!opened)fails++;
     // Plusieurs échecs : l'adresse du partage a peut-être changé, ou CarXride est arrêté → on vérifie sur ntfy.sh
     if(fails>=3&&ID&&/\.local-ip\.sh$/.test(location.hostname)){
       lastHost(function(h){
-        if(h==='0'||(h&&location.hostname.indexOf(h+'.')!==0)){location.replace(HOME+'?id='+encodeURIComponent(ID));return}
+        if(h==='0'||(h&&location.hostname.indexOf(h+'.')!==0)){location.replace(HOME+'?id='+encodeURIComponent(ID)+'&back=1');return}
         setTimeout(connect,1500);
       });
       return;
@@ -245,7 +266,7 @@ function setWarn(t){warnEl.textContent=t||'';warnEl.classList.toggle('hide',!t)}
 const qEl=document.getElementById('q'),qd=document.getElementById('qd'),qt=document.getElementById('qt');
 let showQ=false,frames=0;
 setInterval(function(){
-  const fps=frames;frames=0;
+  const fps=frames;frames=0;D.fps=fps;
   if(!showQ)return;
   let lag=0;if(useWC){lag=lagN?Math.round(lagSum/lagN):0;lagSum=0;lagN=0}else if(v.buffered&&v.buffered.length)lag=Math.max(0,Math.round((v.buffered.end(v.buffered.length-1)-v.currentTime)*1000));
   qt.textContent=fps+' img/s · '+lag+' ms';
@@ -294,20 +315,146 @@ document.addEventListener('pointerdown',function(){
 },true);
 
 // ---------------------------------------------------------------- lanceur (page GitHub)
+// Si la page du téléphone ne s'ouvre pas (le navigateur affiche alors sa propre erreur), on revient ici :
+// deux ouvertures en moins de 3 min sans retour volontaire → on n'insiste plus et on affiche le diagnostic.
+const BACK=PRM.get('back')==='1';
+function tries(add){
+  let t=[];try{t=JSON.parse(keep('cx_tries')||'[]')}catch(x){}
+  const now=Date.now();t=t.filter(function(x){return now-x<180000});
+  if(add)t.push(now);if(add===0)t=[];
+  try{localStorage.setItem('cx_tries',JSON.stringify(t))}catch(x){}
+  return t.length;
+}
+if(LAUNCHER&&BACK)tries(0);
+function openPhone(h){tries(true);location.replace(phoneUrl(h))}
 function launch(){
   if(!ID){msg.textContent="Ouvre l'adresse complète affichée dans l'appli CarXride (avec ?id=… à la fin), puis mets-la en favori.";return}
+  setMsg('Recherche du téléphone…');
   lastHost(function(h,ok){
-    if(h&&h!=='0'){setMsg('Ouverture de CarXride…');location.replace(phoneUrl(h));return}
-    setMsg(!ok?'Pas d’internet pour trouver le téléphone… (partage de connexion allumé ?)'
-      :'CarXride n’est pas démarré sur le téléphone… (touche la voiture dans l’appli)');
-    setTimeout(launch,3000);
+    if(h==='0'){setMsg('CarXride n’est pas démarré sur le téléphone… (touche la voiture dans l’appli)');setTimeout(launch,3000);return}
+    if(h)keep('cx_h',h);
+    // ntfy.sh injoignable ou rien de publié : la dernière adresse connue
+    const target=h||keep('cx_h');
+    if(!target){
+      setMsg(!ok?'Pas d’internet pour trouver le téléphone… (partage de connexion allumé ?)':'Le téléphone n’a pas encore publié son adresse… (CarXride démarré ?)');
+      setTimeout(launch,3000);return;
+    }
+    if(tries()>=2){setMsg('Le téléphone ne s’est pas ouvert : regarde le diagnostic');openDiag();return}
+    setMsg(h?'Ouverture de CarXride…':'Pas de réponse d’internet : essai de la dernière adresse connue…');
+    openPhone(target);
   });
 }
 
+// ---------------------------------------------------------------- diagnostic
+const dg=document.getElementById('diag'),dgb=document.getElementById('dgbody');
+let dgT=0,dgAuto=false,phoneDiag=null,phoneDiagErr='',dnsRes=null,wcRes={},direct=null;
+function esc(t){return String(t==null?'':t).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
+function row(st,l,v){return '<div class="dr '+st+'"><i>'+({ok:'✔',ko:'✖',wt:'…',in:'•'}[st])+'</i><span>'+esc(l)+'</span><em>'+esc(v)+'</em></div>'}
+function ago(ms){const s=Math.round(ms/1000);return s<90?s+' s':s<5400?Math.round(s/60)+' min':Math.round(s/3600)+' h'}
+function host(){return (D.ntfy&&D.ntfy.h&&D.ntfy.h!=='0')?D.ntfy.h:(LAUNCHER?keep('cx_h'):(location.hostname.split('.')[0]))}
+function openDiag(){dg.classList.remove('hide');refreshDiag();clearInterval(dgT);dgT=setInterval(refreshDiag,4000)}
+function closeDiag(){dg.classList.add('hide');clearInterval(dgT)}
+function refreshDiag(){
+  lastHost(function(){renderDiag();dnsCheck()});
+  ['avc1.42E01F','avc1.640028'].forEach(function(c){
+    if(!('VideoDecoder' in window)){wcRes[c]='absent';return}
+    try{VideoDecoder.isConfigSupported({codec:c}).then(function(r){wcRes[c]=r.supported?'oui':'non'}).catch(function(e){wcRes[c]='erreur '+e.message})}catch(e){wcRes[c]='erreur'}
+  });
+  if(!LAUNCHER)fetch('/diag'+QS,{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){phoneDiag=j;phoneDiagErr=''}).catch(function(e){phoneDiagErr=String(e.message||e)});
+  renderDiag();
+}
+function dnsCheck(){
+  const h=host();if(!h){dnsRes={err:'aucune adresse connue'};return}
+  fetch('https://dns.google/resolve?name='+h+'.local-ip.sh&type=A',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+    const a=(j.Answer||[]).map(function(x){return x.data}).join(', ');dnsRes={a:a,want:h.replace(/-/g,'.')};renderDiag();
+  }).catch(function(e){dnsRes={err:String(e.message||e)};renderDiag()});
+}
+function testDirect(){
+  const h=host();if(!h)return;direct={st:'wt',t:'test en cours…'};renderDiag();
+  const im=new Image(),t0=performance.now();let done=false;
+  const end=function(ok,t){if(done)return;done=true;direct={st:ok?'ok':'ko',t:t};renderDiag()};
+  im.onload=function(){end(true,'téléphone joignable en HTTPS ('+Math.round(performance.now()-t0)+' ms)')};
+  im.onerror=function(){end(false,'pas de réponse ou refusé (certificat, nom, autorisation « réseau local » ?)')};
+  setTimeout(function(){end(false,'pas de réponse en 8 s')},8000);
+  im.src='https://'+h+'.local-ip.sh:8443/logo.png?t='+Date.now();
+}
+function renderDiag(){
+  if(dg.classList.contains('hide'))return;
+  let o='';const ua=navigator.userAgent,cr=(ua.match(/Chrom(e|ium)\/([\d.]+)/)||[])[2]||'?';
+  o+='<h3>Navigateur de la voiture</h3>';
+  o+=row('in','Page',LAUNCHER?'lanceur (GitHub)':'servie par le téléphone ('+location.host+')');
+  o+=row('in','Navigateur','Chrome '+cr+' — '+ua);
+  o+=row('in','Écran',innerWidth+'×'+innerHeight+' (×'+(devicePixelRatio||1)+')'+(document.fullscreenElement?' · plein écran':''));
+  o+=row('VideoDecoder' in window?'ok':'ko','Décodeur vidéo (WebCodecs)',('VideoDecoder' in window?'présent':'absent')+' · H.264 base : '+(wcRes['avc1.42E01F']||'…')+' · H.264 high : '+(wcRes['avc1.640028']||'…'));
+  const mse=window.MediaSource&&MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"');
+  o+=row(mse?'ok':'ko','Lecteur vidéo (secours)',mse?'disponible':'indisponible');
+  o+=row('in','Affichage utilisé',useWC?'dessin sur canvas (marche en roulant)':'lecteur vidéo (bloqué en roulant)');
+  o+=row('WebSocket' in window?'ok':'ko','WebSocket','WebSocket' in window?'disponible':'absent');
+  o+=row(actx&&actx.state==='running'?'ok':'wt','Son',actx?actx.state==='running'?'actif':'en attente ('+actx.state+')':'en attente d’un toucher sur l’écran');
+  o+='<h3>Internet et adresse du téléphone</h3>';
+  o+=row('in','Identifiant',ID||'aucun (adresse sans ?id=…)');
+  const n=D.ntfy;
+  o+=row(!n?'wt':n.ok?'ok':'ko','Internet (ntfy.sh)',!n?'test en cours…':n.ok?'joignable':'injoignable : '+n.err);
+  if(n&&n.ok)o+=row(n.h&&n.h!=='0'?'ok':'ko','Adresse publiée',n.h==='0'?'CarXride arrêté sur le téléphone':n.h?n.h.replace(/-/g,'.')+' (il y a '+ago(Date.now()-n.at*1000)+')':'aucune (CarXride jamais démarré, ou plus de 12 h)');
+  if(LAUNCHER)o+=row(keep('cx_h')?'in':'wt','Dernière adresse connue',keep('cx_h')?keep('cx_h').replace(/-/g,'.'):'aucune');
+  o+=row(!dnsRes?'wt':dnsRes.err?'ko':dnsRes.a.indexOf(dnsRes.want)>=0?'ok':'ko','Nom du téléphone (DNS public)',!dnsRes?'test en cours…':dnsRes.err?dnsRes.err:host()+'.local-ip.sh → '+(dnsRes.a||'aucune réponse'));
+  if(LAUNCHER){
+    o+='<h3>Ouverture du téléphone</h3>';
+    o+=row(tries()>=2?'ko':'in','Ouvertures récentes',tries()+' en 3 min'+(tries()>=2?' : la page du téléphone ne s’est pas ouverte':''));
+    o+=row(direct?direct.st:'in','Accès direct',direct?direct.t:'non testé');
+    o+='<p style="margin-top:10px"><button class="dgb" id="dgdirect">Tester l’accès direct</button> <button class="dgb" id="dgopen">Ouvrir CarXride</button></p>';
+  }else{
+    o+='<h3>Connexion au téléphone</h3>';
+    o+=row('ok','Page HTTPS du téléphone','chargée (certificat accepté)');
+    const st=ws?['connexion','ouverte','fermeture','fermée'][ws.readyState]:'aucune';
+    o+=row(ws&&ws.readyState===1?'ok':'ko','Liaison vidéo (WebSocket)',st+' · ouvertures '+D.wsOpen+' · coupures '+D.wsClose+(D.lastClose?' · dernière : code '+D.lastClose:''));
+    o+=row(connected?'ok':'wt','Android Auto',D.status||'?');
+    o+=row(D.rx?'ok':'wt','Images reçues',D.rx+' · affichées '+D.drawn+' · '+D.fps+' img/s'+(D.firstImg?' · première après '+ago(D.firstImg-D.t0):''));
+    o+=row(D.decErrN?'ko':'ok','Erreurs du décodeur',D.decErrN?D.decErrN+' · '+D.decErr:'aucune');
+    const p=phoneDiag;
+    o+='<h3>Téléphone</h3>';
+    if(!p)o+=row(phoneDiagErr?'ko':'wt','Rapport du téléphone',phoneDiagErr||'chargement…');
+    else{
+      o+=row('in','CarXride',p.version+' · '+p.phone+' · Android '+p.android+' · identifiant '+p.id);
+      o+=row(p.aa?'ok':'wt','Android Auto',p.aaStatus+' · '+p.res);
+      o+=row(p.hotspot?'ok':'ko','Partage de connexion',p.hotspot||'éteint');
+      o+=row(p.publishState==='OK'?'ok':'ko','Publication de l’adresse',p.published+' · '+p.publishState+(p.publishedAgo>=0?' · il y a '+ago(p.publishedAgo*1000):''));
+      o+=row(/^prêt/.test(p.tls)?'ok':'ko','Serveur HTTPS',p.tls);
+      o+=row(p.certDays>7?'ok':p.certDays>=0?'wt':'ko','Certificat',p.certDays>=0?'expire dans '+p.certDays+' jours':'aucun');
+      o+=row(p.tlsFail?'wt':'ok','Connexions HTTPS',p.tlsOk+' acceptées · '+p.tlsFail+' refusées'+(p.tlsLastFail?' · dernier refus : '+p.tlsLastFail:''));
+      o+=row('in','Écrans connectés',p.clients);
+      o+=row(p.hot>=2?'wt':'ok','Chaleur',['normale','légère','modérée','forte','critique'][Math.min(4,p.hot)]||p.hot);
+      o+='<h3>Journal du téléphone</h3><pre>'+esc(p.log)+'</pre>';
+    }
+  }
+  o+='<p style="margin-top:14px;color:#64748b;font-size:13px">Page ouverte depuis '+ago(Date.now()-D.t0)+'. Une photo de cet écran suffit pour trouver ce qui bloque.</p>';
+  const pr=dgb.querySelector('pre'),sc=pr?pr.scrollTop:0;
+  dgb.innerHTML=o;
+  const pr2=dgb.querySelector('pre');if(pr2)pr2.scrollTop=sc;
+  const a=document.getElementById('dgdirect');if(a)a.onclick=testDirect;
+  const b=document.getElementById('dgopen');if(b)b.onclick=function(){tries(0);const h=host();if(h)openPhone(h)};
+}
+['dgbtn','dgre','dgx'].forEach(function(id){document.getElementById(id).addEventListener('pointerdown',function(e){e.stopPropagation()})});
+dg.addEventListener('pointerdown',function(e){e.stopPropagation()});
+document.getElementById('dgbtn').addEventListener('click',openDiag);
+document.getElementById('dgre').addEventListener('click',refreshDiag);
+document.getElementById('dgx').addEventListener('click',closeDiag);
+// Appui long (1 s) sur la batterie en bas à droite : diagnostic pendant l'utilisation
+(function(){const inf=document.getElementById('info');let t=0;
+  inf.addEventListener('pointerdown',function(e){e.stopPropagation();t=setTimeout(openDiag,1000)});
+  ['pointerup','pointercancel','pointerleave'].forEach(function(k){inf.addEventListener(k,function(){clearTimeout(t)})});
+})();
+// Pas d'image après 20 s : le diagnostic s'ouvre tout seul (une fois)
+setTimeout(function(){if(!dgAuto&&!gotVideo&&dg.classList.contains('hide')){dgAuto=true;openDiag()}},20000);
+
 function start(){if(LAUNCHER)launch();else{newDec();connect()}}
-if(LAUNCHER||useWC||window.JMuxer)start();
-else{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jmuxer@2.0.5/dist/jmuxer.min.js';s.onload=start;
-  s.onerror=function(){msg.textContent='Lecteur vidéo introuvable.'};document.head.appendChild(s)}
+// Lecteur vidéo de secours (jmuxer) : servi par le téléphone, sinon depuis internet. Inutile sur le lanceur.
+function loadMux(cb){
+  if(window.JMuxer){if(cb)cb();return}
+  const add=function(src,ok,ko){const t=document.createElement('script');t.src=src;t.onload=ok;t.onerror=ko;document.head.appendChild(t)};
+  add('jmuxer.min.js',function(){if(cb)cb()},function(){add('https://cdn.jsdelivr.net/npm/jmuxer@2.0.5/dist/jmuxer.min.js',function(){if(cb)cb()},function(){D.decErr='lecteur vidéo de secours introuvable'})});
+}
+if(LAUNCHER)start();else if(useWC){loadMux();start()}else loadMux(start);
 })();
 </script>
 </body>
