@@ -668,6 +668,9 @@ public class PixebService extends Service implements AaLink.Listener {
         /** Octets en attente d'envoi : modifié par plusieurs fils, toujours sous le verrou de ce client. */
         private long queued = 0;
         volatile String closeWhy = null;
+        /** Dernière donnée reçue du navigateur (le navigateur répond tout seul aux « ping »). */
+        volatile long lastRx = System.currentTimeMillis();
+        String ip = "";
 
         Client(Socket s, InputStream in, OutputStream out) {
             sock = s;
@@ -678,6 +681,10 @@ public class PixebService extends Service implements AaLink.Listener {
         void run() {
             long t0 = System.currentTimeMillis();
             String who = String.valueOf(sock.getInetAddress()).replace("/", "");
+            ip = who;
+            // Page rechargée : l'ancienne connexion du même écran est fermée, sinon elle recevrait la vidéo en double
+            for (Client old : wsClients)
+                if (old.ip.equals(who)) { old.closeWhy = "remplacé par une nouvelle connexion"; old.kill(); }
             wsClients.add(this);
             clients = wsClients.size();
             AaLink.log("navigateur connecté (" + who + ")");
@@ -690,6 +697,7 @@ public class PixebService extends Service implements AaLink.Listener {
             }
             Thread w = new Thread(this::writer, "pixeb-ws-w");
             w.start();
+            new Thread(this::pinger, "pixeb-ws-ping").start();
             String why = "fermé par le navigateur";
             try {
                 reader();
@@ -710,6 +718,27 @@ public class PixebService extends Service implements AaLink.Listener {
         }
 
         void video(byte[] d) { enqueue(frame(2, d)); }
+
+        /** Ferme la connexion tout de suite (le lecteur et l'écrivain s'arrêtent). */
+        void kill() {
+            open = false;
+            queue.offer(new byte[0]);
+            try { sock.close(); } catch (Exception ignored) { }
+        }
+
+        /** Ping toutes les 5 s ; sans réponse depuis 30 s, l'écran est parti (veille, Wi-Fi coupé) : on ferme. */
+        private void pinger() {
+            while (open) {
+                try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
+                if (!open) return;
+                if (System.currentTimeMillis() - lastRx > 30000) {
+                    closeWhy = "plus de réponse du navigateur depuis 30 s";
+                    kill();
+                    return;
+                }
+                enqueue(frame(9, new byte[0]));
+            }
+        }
         void text(String t) { enqueue(frame(1, t.getBytes(StandardCharsets.UTF_8))); }
 
         private void enqueue(byte[] f) {
@@ -760,6 +789,7 @@ public class PixebService extends Service implements AaLink.Listener {
                 int b0 = in.read();
                 int b1 = in.read();
                 if (b0 < 0 || b1 < 0) return;
+                lastRx = System.currentTimeMillis();
                 int op = b0 & 0x0f;
                 long len = b1 & 0x7f;
                 if (len == 126) len = (in.read() << 8) | in.read();

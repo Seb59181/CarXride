@@ -422,10 +422,12 @@ public class MainActivity extends Activity {
                 "Allume le point d'accès Wi-Fi du téléphone : le bouton de l'accueil passe au vert. "
                         + "Si CarXride est lancé et que le partage est éteint, une notification te le propose.");
         step(col, 4, "Connecter la voiture au Wi-Fi du téléphone",
-                "Sur l'écran de la voiture, connecte-toi au réseau Wi-Fi du téléphone. Elle s'y reconnectera ensuite toute seule.");
+                "Sur l'écran de la voiture, connecte-toi au réseau Wi-Fi du téléphone. Elle s'y reconnectera ensuite toute seule.\n"
+                        + "Important : dans les réglages Wi-Fi de la voiture, choisis ce réseau et coche l'option pour rester "
+                        + "connecté en roulant (D). Sinon, le Wi-Fi se coupe dès que tu passes en D.");
         LinearLayout s5 = step(col, 5, "Lancer CarXride et ouvrir le navigateur de la voiture",
                 "Touche la grande tuile de l'accueil (ou laisse le Bluetooth la lancer tout seul), puis ouvre cette adresse "
-                        + "dans le navigateur de la voiture et mets-la en favori. La première fois, touche « Continuer » sur le téléphone.");
+                        + "dans le navigateur de la voiture et mets-la en favori (celle-ci, pas l'adresse en 10-… qui s'affiche ensuite). La première fois, touche « Continuer » sur le téléphone.");
         LinearLayout box = hrow();
         box.setPadding(dp(12), dp(8), dp(8), dp(8));
         box.setBackground(round(FIELD, 12, 1, BORDER));
