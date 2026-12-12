@@ -611,6 +611,8 @@ public class PixebService extends Service implements AaLink.Listener {
                 send(out, 200, "text/html; charset=utf-8", asset("index.html"), setCookie);
             } else if (path.equals("/logo.png")) {
                 send(out, 200, "image/png", asset("logo.png"));
+            } else if (path.equals("/splash.jpg")) {
+                send(out, 200, "image/jpeg", asset("splash.jpg"));
             } else if (path.equals("/jmuxer.min.js")) {
                 send(out, 200, "application/javascript", asset("jmuxer.min.js"));
             } else if (path.equals("/status")) {
@@ -682,9 +684,8 @@ public class PixebService extends Service implements AaLink.Listener {
             long t0 = System.currentTimeMillis();
             String who = String.valueOf(sock.getInetAddress()).replace("/", "");
             ip = who;
-            // Page rechargée : l'ancienne connexion du même écran est fermée, sinon elle recevrait la vidéo en double
-            for (Client old : wsClients)
-                if (old.ip.equals(who)) { old.closeWhy = "remplacé par une nouvelle connexion"; old.kill(); }
+            // Une page rechargée laisse une ancienne connexion morte : le ping (30 s) la ferme. On ne la remplace pas
+            // d'office : deux fenêtres du même ordinateur se fermaient l'une l'autre en boucle.
             wsClients.add(this);
             clients = wsClients.size();
             AaLink.log("navigateur connecté (" + who + ")");

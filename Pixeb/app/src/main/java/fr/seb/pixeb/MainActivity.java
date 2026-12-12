@@ -76,7 +76,8 @@ public class MainActivity extends Activity {
 
     // Accueil
     private LinearLayout hotBox, aaBox, carCard, carPill;
-    private TextView hotDot, hotSub, aaDot, aaSub, hotIcon, aaIcon;
+    private TextView hotDot, hotSub, aaDot, aaSub;
+    private View hotIcon, aaIcon;
     private TextView carAddr, carTitle, carSub, sessionTime, updText;
     private CarView carView;
     private LinearLayout updBanner;
@@ -138,6 +139,7 @@ public class MainActivity extends Activity {
             return ins;
         });
         root.requestApplyInsets();
+        showSplash(b);
 
         paintRes(sp.getString("res", "720"));
         paintDriver();
@@ -145,6 +147,23 @@ public class MainActivity extends Activity {
         if (sp.getBoolean("onboarded", false)) askPermissions();
         else h.post(() -> wizard(0));
         handleAuto(getIntent());
+    }
+
+    /** Écran de démarrage : l'image CarXride 1,6 s à l'ouverture de l'appli (pas quand le Bluetooth la lance en arrière-plan). */
+    private void showSplash(Bundle saved) {
+        Intent in = getIntent();
+        boolean auto = in != null && (in.getBooleanExtra("auto", false) || in.getAction() != null && in.getAction().startsWith("fr.seb.pixeb."));
+        if (saved != null || auto) return;
+        final ImageView sp = new ImageView(this);
+        sp.setImageResource(R.drawable.splash);
+        sp.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        sp.setBackgroundColor(Color.parseColor("#0C151E"));
+        addContentView(sp, new FrameLayout.LayoutParams(-1, -1));
+        final Runnable bye = () -> sp.animate().alpha(0f).setDuration(450).withEndAction(() -> {
+            if (sp.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) sp.getParent()).removeView(sp);
+        }).start();
+        sp.setOnClickListener(v -> bye.run());
+        sp.postDelayed(bye, 1600);
     }
 
     @Override
@@ -305,11 +324,11 @@ public class MainActivity extends Activity {
 
         // Deux tuiles d'état : vert = actif, rouge = arrêté
         LinearLayout top = hrow();
-        hotBox = vcol(); hotIcon = new TextView(this); hotDot = new TextView(this); hotSub = new TextView(this);
-        fillTile(hotBox, hotIcon, "📶", hotDot, "Partage de connexion", hotSub);
+        hotBox = vcol(); hotIcon = new TileIcon(this, 0); hotDot = new TextView(this); hotSub = new TextView(this);
+        fillTile(hotBox, hotIcon, hotDot, "Partage de connexion", hotSub, Color.parseColor("#3B82F6"), Color.parseColor("#0E3A6B"));
         hotBox.setOnClickListener(v -> openTether());
-        aaBox = vcol(); aaIcon = new TextView(this); aaDot = new TextView(this); aaSub = new TextView(this);
-        fillTile(aaBox, aaIcon, "▲", aaDot, "Android Auto", aaSub);
+        aaBox = vcol(); aaIcon = new TileIcon(this, 1); aaDot = new TextView(this); aaSub = new TextView(this);
+        fillTile(aaBox, aaIcon, aaDot, "Android Auto", aaSub, Color.parseColor("#8B5CF6"), Color.parseColor("#3B1D7A"));
         aaBox.setOnClickListener(v -> openAndroidAuto());
         LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, -2, 1);
         l1.rightMargin = dp(6);
@@ -367,30 +386,43 @@ public class MainActivity extends Activity {
         return col;
     }
 
-    private void fillTile(LinearLayout box, TextView icon, String ic, TextView dot, String title, TextView sub) {
-        box.setPadding(dp(14), dp(14), dp(14), dp(14));
-        LinearLayout r = hrow();
-        icon.setText(ic);
-        icon.setTextSize(17);
-        icon.setGravity(Gravity.CENTER);
-        r.addView(icon, new LinearLayout.LayoutParams(dp(38), dp(38)));
-        r.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        dot.setText("●");
-        dot.setTextSize(13);
-        r.addView(dot);
-        box.addView(r, new LinearLayout.LayoutParams(-1, -2));
-        TextView t = text(title, 14, Color.WHITE, true);
-        t.setPadding(0, dp(12), 0, 0);
+    /** Tuile du haut : grande icône blanche, titre, état et bouton flèche rond, sur un fond dégradé. */
+    private void fillTile(LinearLayout box, View icon, TextView dot, String title, TextView sub, int accent, int deep) {
+        box.setPadding(dp(16), dp(16), dp(14), dp(14));
+        box.setTag(new int[]{accent, deep});
+        box.addView(icon, new LinearLayout.LayoutParams(dp(54), dp(54)));
+        TextView t = text(title, 16, Color.WHITE, true);
+        t.setPadding(0, dp(14), 0, 0);
         box.addView(t);
+        LinearLayout r = hrow();
+        dot.setText("●");
+        dot.setTextSize(11);
+        dot.setPadding(0, 0, dp(6), 0);
+        r.addView(dot);
         sub.setTextSize(12);
-        box.addView(sub);
+        sub.setMaxLines(2);
+        r.addView(sub, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView arrow = text("›", 24, Color.WHITE, true);
+        arrow.setGravity(Gravity.CENTER);
+        arrow.setIncludeFontPadding(false);
+        arrow.setBackground(round(accent, 17, 0, 0));
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(34), dp(34));
+        ap.leftMargin = dp(6);
+        r.addView(arrow, ap);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+        rp.topMargin = dp(4);
+        box.addView(r, rp);
     }
 
-    private void paintTile(LinearLayout box, TextView icon, TextView dot, TextView sub, boolean on, String onText, String offText) {
+    /** Vert = actif, rouge = arrêté (contour et état) ; le fond reste aux couleurs de la tuile. */
+    private void paintTile(LinearLayout box, View icon, TextView dot, TextView sub, boolean on, String onText, String offText) {
+        int[] col = (int[]) box.getTag();
         int c = on ? GREEN : RED;
-        box.setBackground(round(alpha(c, 0x14), 20, 1, alpha(c, 0x66)));
-        icon.setTextColor(c);
-        icon.setBackground(round(alpha(c, 0x26), 12, 0, 0));
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{alpha(col[1], 0xFF), Color.parseColor("#0B1020")});
+        g.setCornerRadius(dp(24));
+        g.setStroke(dp(2), alpha(c, 0x99));
+        box.setBackground(g);
         dot.setTextColor(c);
         sub.setText(on ? onText : offText);
         sub.setTextColor(on ? GREEN_T : RED_T);
