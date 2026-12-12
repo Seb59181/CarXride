@@ -27,35 +27,91 @@ import javax.net.ssl.SSLContext;
 /**
  * Certificat HTTPS de CarXride : le certificat public *.local-ip.sh (Let's Encrypt), dont la clé est publiée
  * par le service local-ip.sh. Un nom comme 10-26-171-122.local-ip.sh mène à l'adresse du partage de connexion,
- * et le navigateur de la voiture l'accepte comme un site sécurisé. Téléchargé et mis à jour toutes les semaines.
+ * et le navigateur de la voiture l'accepte comme un site sécurisé. Téléchargé et mis à jour régulièrement ;
+ * une copie est aussi intégrée à l'APK lors de sa construction, en secours.
  */
 final class Tls {
 
     private static final String CERT_URL = "https://local-ip.sh/server.pem";
     private static final String KEY_URL = "https://local-ip.sh/server.key";
-    private static final long REFRESH_MS = 7L * 24 * 3600 * 1000;
+    /** Nouveau téléchargement si la copie a plus de 3 jours ou expire dans moins de 10 jours. */
+    private static final long REFRESH_MS = 3L * 24 * 3600 * 1000, MARGIN_MS = 10L * 24 * 3600 * 1000;
+
+    /** État pour le diagnostic. */
+    static volatile String source = "aucun", lastError = "";
+    static volatile long notAfter = 0;
 
     private Tls() { }
 
+    private static File certFile(Context c) { return new File(c.getFilesDir(), "tls_cert.pem"); }
+    private static File keyFile(Context c) { return new File(c.getFilesDir(), "tls_key.pem"); }
+
+    /** Faut-il retélécharger le certificat ? */
+    static boolean needsRefresh(Context c) {
+        File cert = certFile(c);
+        if (!cert.exists() || !keyFile(c).exists()) return true;
+        if (System.currentTimeMillis() - cert.lastModified() > REFRESH_MS) return true;
+        long na = expiry(read(cert));
+        return na <= 0 || na - System.currentTimeMillis() < MARGIN_MS;
+    }
+
+    /** Télécharge le certificat ; vrai si une copie valide et différente a été enregistrée. */
+    static boolean refresh(Context c) {
+        try {
+            byte[] cb = download(CERT_URL), kb = download(KEY_URL);
+            String cp = new String(cb, StandardCharsets.US_ASCII);
+            long na = expiry(cp);
+            if (cb.length < 100 || kb.length < 100 || na < System.currentTimeMillis()) {
+                lastError = "certificat téléchargé invalide ou expiré";
+                return false;
+            }
+            File cert = certFile(c);
+            boolean changed = !cert.exists() || !cp.equals(read(cert));
+            write(cert, cb);
+            write(keyFile(c), kb);
+            if (changed) AaLink.log("HTTPS : certificat téléchargé (valable jusqu'au " + day(na) + ")");
+            return changed;
+        } catch (Exception e) {
+            lastError = "téléchargement impossible : " + e.getMessage();
+            return false;
+        }
+    }
+
+    /**
+     * Contexte HTTPS. Sources, dans l'ordre : copie récente du téléphone, téléchargement, copie plus ancienne
+     * encore valable, puis copie intégrée à l'APK lors de sa construction. Null si aucune n'est valable.
+     */
     static SSLContext context(Context c) {
-        File cert = new File(c.getFilesDir(), "tls_cert.pem"), key = new File(c.getFilesDir(), "tls_key.pem");
-        boolean stale = !cert.exists() || !key.exists() || System.currentTimeMillis() - cert.lastModified() > REFRESH_MS;
-        if (stale) {
-            try {
-                byte[] cb = download(CERT_URL), kb = download(KEY_URL);
-                if (cb.length > 100 && kb.length > 100) {
-                    write(cert, cb);
-                    write(key, kb);
-                    AaLink.log("HTTPS : certificat téléchargé");
-                }
-            } catch (Exception e) {
-                AaLink.log("HTTPS : téléchargement du certificat impossible (" + e.getMessage() + ")");
+        if (needsRefresh(c)) refresh(c);
+        File cert = certFile(c), key = keyFile(c);
+        if (cert.exists() && key.exists()) {
+            String cp = read(cert);
+            long na = expiry(cp);
+            if (na > System.currentTimeMillis()) {
+                SSLContext x = build(cp, read(key), "téléchargé", na);
+                if (x != null) return x;
+                cert.delete();
+            } else if (na > 0) {
+                lastError = "certificat du téléphone expiré le " + day(na);
             }
         }
-        if (!cert.exists() || !key.exists()) return null;
         try {
-            String cp = new String(Files.readAllBytes(cert.toPath()), StandardCharsets.US_ASCII);
-            String kp = new String(Files.readAllBytes(key.toPath()), StandardCharsets.US_ASCII);
+            String cp = asset(c, "tls_cert.pem"), kp = asset(c, "tls_key.pem");
+            long na = expiry(cp);
+            if (na > System.currentTimeMillis()) {
+                SSLContext x = build(cp, kp, "intégré à l'appli", na);
+                if (x != null) { AaLink.log("HTTPS : certificat de secours intégré à l'appli utilisé"); return x; }
+            } else if (na > 0) {
+                lastError = "certificat intégré expiré le " + day(na) + " (internet nécessaire)";
+            }
+        } catch (Exception ignored) { }
+        source = "aucun";
+        notAfter = 0;
+        return null;
+    }
+
+    private static SSLContext build(String cp, String kp, String src, long na) {
+        try {
             CertificateFactory cf = CertificateFactory.getInstance("X.509");
             List<Certificate> chain = new ArrayList<>();
             for (byte[] der : blocks(cp, "CERTIFICATE"))
@@ -68,11 +124,44 @@ final class Tls {
             kmf.init(ks, new char[0]);
             SSLContext ctx = SSLContext.getInstance("TLS");
             ctx.init(kmf.getKeyManagers(), null, null);
+            source = src;
+            notAfter = na;
             return ctx;
         } catch (Exception e) {
-            AaLink.log("HTTPS : certificat illisible (" + e.getClass().getSimpleName() + " " + e.getMessage() + ")");
-            cert.delete();
+            lastError = "certificat illisible (" + e.getClass().getSimpleName() + " " + e.getMessage() + ")";
+            AaLink.log("HTTPS : " + lastError);
             return null;
+        }
+    }
+
+    /** Date de fin de validité du premier certificat d'un PEM (0 si illisible). */
+    static long expiry(String pem) {
+        try {
+            List<byte[]> b = blocks(pem, "CERTIFICATE");
+            if (b.isEmpty()) return 0;
+            java.security.cert.X509Certificate x = (java.security.cert.X509Certificate)
+                    CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(b.get(0)));
+            return x.getNotAfter().getTime();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    static String day(long t) {
+        return new java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.FRANCE).format(new java.util.Date(t));
+    }
+
+    private static String read(File f) {
+        try { return new String(Files.readAllBytes(f.toPath()), StandardCharsets.US_ASCII); } catch (Exception e) { return ""; }
+    }
+
+    private static String asset(Context c, String n) throws Exception {
+        try (InputStream is = c.getAssets().open(n)) {
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] b = new byte[4096];
+            int k;
+            while ((k = is.read(b)) > 0) bo.write(b, 0, k);
+            return new String(bo.toByteArray(), StandardCharsets.US_ASCII);
         }
     }
 

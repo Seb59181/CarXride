@@ -59,6 +59,7 @@ public class PixebService extends Service implements AaLink.Listener {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (running) return START_STICKY;
         running = true;
+        instance = this;
         startForegroundNotif();
 
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -77,6 +78,7 @@ public class PixebService extends Service implements AaLink.Listener {
         totalMs = sp.getLong("total_ms", 0);
         new Thread(this::serve, "pixeb-http").start();
         new Thread(this::serveTls, "pixeb-https").start();
+        new Thread(this::watchCert, "carx-cert").start();
         published = "";
         new Thread(() -> {
             while (running) {
@@ -392,6 +394,46 @@ public class PixebService extends Service implements AaLink.Listener {
         return false;
     }
 
+    /** Diagnostic complet du téléphone (page de la voiture et appli). */
+    String diagJson() {
+        StringBuilder b = new StringBuilder("{");
+        String ver = "?";
+        try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
+        byte[] ip = hotspotIp();
+        String hip = ip == null ? "" : (ip[0] & 0xff) + "." + (ip[1] & 0xff) + "." + (ip[2] & 0xff) + "." + (ip[3] & 0xff);
+        StringBuilder ips = new StringBuilder();
+        for (Client c : wsClients) ips.append(ips.length() > 0 ? ", " : "").append(c.ip.isEmpty() ? "?" : c.ip);
+        b.append("\"version\":").append(quote(ver))
+         .append(",\"android\":").append(quote(Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"))
+         .append(",\"phone\":").append(quote(Build.MANUFACTURER + " " + Build.MODEL))
+         .append(",\"session\":").append((System.currentTimeMillis() - sessionStart) / 1000)
+         .append(",\"aa\":").append(aaConnected)
+         .append(",\"aaStatus\":").append(quote(aaStatus))
+         .append(",\"res\":").append(quote(AaLink.W + "×" + AaLink.H + ", marge " + AaLink.margin + " px"))
+         .append(",\"hotspot\":").append(quote(hip))
+         .append(",\"published\":").append(quote(published))
+         .append(",\"publishedAgo\":").append(publishedAt > 0 ? (System.currentTimeMillis() - publishedAt) / 1000 : -1)
+         .append(",\"publishState\":").append(quote(publishState))
+         .append(",\"tls\":").append(quote(tlsState))
+         .append(",\"certDays\":").append(Tls.notAfter > 0 ? (Tls.notAfter - System.currentTimeMillis()) / 86400000L : -1)
+         .append(",\"tlsOk\":").append(tlsOk)
+         .append(",\"tlsFail\":").append(tlsFail)
+         .append(",\"tlsLastFail\":").append(quote(tlsLastFail))
+         .append(",\"clients\":").append(quote(wsClients.size() + (ips.length() > 0 ? " (" + ips + ")" : "")))
+         .append(",\"hot\":").append(hot)
+         .append(",\"id\":").append(quote(webId(this)));
+        StringBuilder lg = new StringBuilder();
+        synchronized (AaLink.LOG) {
+            int from = Math.max(0, AaLink.LOG.size() - 60);
+            for (int i = AaLink.LOG.size() - 1; i >= from; i--) lg.append(AaLink.LOG.get(i)).append('\n');
+        }
+        b.append(",\"log\":").append(quote(lg.toString())).append("}");
+        return b.toString();
+    }
+
+    /** Service en marche (pour le diagnostic de l'appli). */
+    static PixebService instance;
+
     private String statusJson() {
         int batt = -1;
         boolean charging = false;
@@ -449,8 +491,20 @@ public class PixebService extends Service implements AaLink.Listener {
         }
     }
 
+    /** Chaîne JSON (retours à la ligne et caractères de contrôle échappés). */
     private static String quote(String s) {
-        return "\"" + String.valueOf(s).replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+        String v = String.valueOf(s);
+        StringBuilder b = new StringBuilder(v.length() + 8).append('"');
+        for (int i = 0; i < v.length(); i++) {
+            char ch = v.charAt(i);
+            if (ch == '"' || ch == '\\') b.append('\\').append(ch);
+            else if (ch == '\n') b.append("\\n");
+            else if (ch == '\r') b.append("\\r");
+            else if (ch == '\t') b.append("\\t");
+            else if (ch < 0x20) b.append(String.format(Locale.US, "\\u%04x", (int) ch));
+            else b.append(ch);
+        }
+        return b.append('"').toString();
     }
 
     private void broadcastText(String t) {
@@ -473,22 +527,66 @@ public class PixebService extends Service implements AaLink.Listener {
     static final int TLS_PORT = 8443;
     private javax.net.ssl.SSLServerSocket tlsServer;
 
-    /** Serveur HTTPS (port 8443) : certificat public *.local-ip.sh, pour la page ouverte depuis internet. */
+    /** État du serveur HTTPS, pour le diagnostic. */
+    static volatile String tlsState = "pas démarré", tlsLastFail = "";
+    static volatile int tlsOk = 0, tlsFail = 0;
+    private static volatile long tlsFailLogged = 0;
+
+    /**
+     * Serveur HTTPS (port 8443) : certificat public *.local-ip.sh, pour la page ouverte depuis internet.
+     * Sans certificat (pas d'internet au premier lancement), nouvel essai toutes les 30 s. Il redémarre aussi
+     * de lui-même quand un certificat plus récent est téléchargé (contrôle toutes les 6 h).
+     */
     private void serveTls() {
-        try {
+        boolean told = false;
+        while (running) {
             javax.net.ssl.SSLContext ctx = Tls.context(this);
-            if (ctx == null) { AaLink.log("HTTPS : certificat indisponible (internet nécessaire au premier lancement)"); return; }
-            tlsServer = (javax.net.ssl.SSLServerSocket) ctx.getServerSocketFactory()
-                    .createServerSocket(TLS_PORT, 50, InetAddress.getByName("0.0.0.0"));
-            tlsServer.setReuseAddress(true);
-            AaLink.log("HTTPS prêt sur le port " + TLS_PORT);
-            while (running) {
-                Socket s = tlsServer.accept();
-                new Thread(() -> handle(s), "pixeb-reqs").start();
+            if (ctx == null) {
+                tlsState = "certificat indisponible (" + Tls.lastError + "), nouvel essai toutes les 30 s";
+                if (!told) { AaLink.log("HTTPS : " + tlsState); told = true; }
+                sleepQuiet(30000);
+                continue;
             }
-        } catch (Exception e) {
-            if (running) AaLink.log("HTTPS : " + e.getClass().getSimpleName() + " " + e.getMessage());
+            told = false;
+            try {
+                tlsServer = (javax.net.ssl.SSLServerSocket) ctx.getServerSocketFactory().createServerSocket();
+                tlsServer.setReuseAddress(true);
+                tlsServer.bind(new java.net.InetSocketAddress(InetAddress.getByName("0.0.0.0"), TLS_PORT), 50);
+                tlsState = "prêt (certificat " + Tls.source + ", valable jusqu'au " + Tls.day(Tls.notAfter) + ")";
+                AaLink.log("HTTPS prêt sur le port " + TLS_PORT + " : certificat " + Tls.source + ", valable jusqu'au " + Tls.day(Tls.notAfter));
+                while (running) {
+                    Socket s = tlsServer.accept();
+                    new Thread(() -> handle(s), "pixeb-reqs").start();
+                }
+            } catch (Exception e) {
+                if (!running) return;
+                if (!tlsRestart) {
+                    tlsState = "erreur : " + e.getClass().getSimpleName() + " " + e.getMessage();
+                    AaLink.log("HTTPS : " + tlsState + " (redémarrage)");
+                }
+                tlsRestart = false;
+                try { if (tlsServer != null) tlsServer.close(); } catch (Exception ignored) { }
+                sleepQuiet(2000);
+            }
         }
+    }
+
+    private static volatile boolean tlsRestart = false;
+
+    /** Toutes les 6 h : certificat bientôt expiré ou trop ancien → nouveau téléchargement et redémarrage du serveur HTTPS. */
+    private void watchCert() {
+        while (running) {
+            sleepQuiet(6 * 3600 * 1000L);
+            if (!running) return;
+            if (Tls.needsRefresh(this) && Tls.refresh(this)) {
+                tlsRestart = true;
+                try { if (tlsServer != null) tlsServer.close(); } catch (Exception ignored) { }
+            }
+        }
+    }
+
+    private static void sleepQuiet(long ms) {
+        try { Thread.sleep(ms); } catch (InterruptedException ignored) { }
     }
 
     /** Identifiant fixe de ce téléphone (créé une fois) : la page le garde et y relit l'adresse actuelle. */
@@ -515,6 +613,7 @@ public class PixebService extends Service implements AaLink.Listener {
     private static String published = "";
     private static long publishedAt = 0;
     private static volatile long stopPostedAt = 0;
+    static volatile String publishState = "pas encore";
 
     /** Publie l'adresse actuelle du partage (ex. 10-60-166-176) pour que la page la retrouve. */
     private void publishHost() {
@@ -526,8 +625,11 @@ public class PixebService extends Service implements AaLink.Listener {
         if (h.equals(published) && System.currentTimeMillis() - publishedAt < 30 * 60 * 1000 && stopPostedAt < publishedAt) return;
         try {
             int code = post("https://ntfy.sh/carxride-" + webId(this), h);
-            if (code == 200) { published = h; publishedAt = System.currentTimeMillis(); AaLink.log("Adresse publiée pour la page : " + h); }
-            else AaLink.log(code < 0 ? "Publication de l'adresse impossible (pas d'internet ?)" : "Publication de l'adresse refusée (" + code + ")");
+            if (code == 200) { published = h; publishedAt = System.currentTimeMillis(); publishState = "OK"; AaLink.log("Adresse publiée pour la page : " + h); }
+            else {
+                publishState = code < 0 ? "impossible (pas d'internet ?)" : "refusée (" + code + ")";
+                AaLink.log("Publication de l'adresse " + publishState);
+            }
         } catch (Exception e) {
             AaLink.log("Publication de l'adresse impossible : " + e.getMessage());
         }
@@ -552,6 +654,25 @@ public class PixebService extends Service implements AaLink.Listener {
     }
 
     private void handle(Socket sock) {
+        if (sock instanceof javax.net.ssl.SSLSocket) {
+            // Poignée de main HTTPS : un refus du navigateur de la voiture (certificat, nom) apparaît dans le journal
+            try {
+                sock.setSoTimeout(8000);
+                ((javax.net.ssl.SSLSocket) sock).startHandshake();
+                tlsOk++;
+            } catch (Exception e) {
+                tlsFail++;
+                String who = String.valueOf(sock.getInetAddress()).replace("/", "");
+                tlsLastFail = new java.text.SimpleDateFormat("HH:mm:ss", Locale.FRANCE).format(new java.util.Date())
+                        + " " + who + " : " + e.getClass().getSimpleName() + " " + e.getMessage();
+                if (System.currentTimeMillis() - tlsFailLogged > 10000) {
+                    tlsFailLogged = System.currentTimeMillis();
+                    AaLink.log("HTTPS : connexion refusée par " + who + " (" + e.getMessage() + ")");
+                }
+                try { sock.close(); } catch (Exception ignored) { }
+                return;
+            }
+        }
         try {
             sock.setSoTimeout(5000);
             InputStream in = sock.getInputStream();
@@ -615,6 +736,8 @@ public class PixebService extends Service implements AaLink.Listener {
                 send(out, 200, "image/jpeg", asset("splash.jpg"));
             } else if (path.equals("/jmuxer.min.js")) {
                 send(out, 200, "application/javascript", asset("jmuxer.min.js"));
+            } else if (path.equals("/diag")) {
+                send(out, 200, "application/json", diagJson().getBytes(StandardCharsets.UTF_8));
             } else if (path.equals("/status")) {
                 send(out, 200, "application/json", statusJson().getBytes(StandardCharsets.UTF_8));
             } else {
@@ -867,6 +990,7 @@ public class PixebService extends Service implements AaLink.Listener {
     @Override
     public void onDestroy() {
         running = false;
+        instance = null;
         if (Build.VERSION.SDK_INT >= 29 && thermalListener != null) {
             try {
                 getSystemService(android.os.PowerManager.class).removeThermalStatusListener(
