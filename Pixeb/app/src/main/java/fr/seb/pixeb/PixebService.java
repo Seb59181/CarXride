@@ -80,13 +80,15 @@ public class PixebService extends Service implements AaLink.Listener {
         new Thread(this::serveTls, "pixeb-https").start();
         new Thread(this::watchCert, "carx-cert").start();
         published = "";
-        new Thread(() -> {
+        publisher = new Thread(() -> {
             while (running) {
                 publishHost();
-                try { Thread.sleep(15000); } catch (InterruptedException e) { return; }
+                try { Thread.sleep(15000); } catch (InterruptedException e) { if (!running) return; }
             }
-        }, "carx-publish").start();
-        // VPN abandonné : la voiture n'atteint pas une adresse portée par le VPN (essais v1.18 à v1.21)
+        }, "carx-publish");
+        publisher.start();
+        // VPN façon TaaDa : adresse publique fixe sur le téléphone (la Tesla refuse les adresses privées)
+        if (sp.getBoolean("vpn", true)) PixebVpn.start(this);
         new Thread(this::timer, "carx-timer").start();
         if (thermalListener == null) watchThermal();
         new Thread(this::watchHotspot, "pixeb-hotspot").start();
@@ -421,6 +423,7 @@ public class PixebService extends Service implements AaLink.Listener {
          .append(",\"tlsLastFail\":").append(quote(tlsLastFail))
          .append(",\"clients\":").append(quote(wsClients.size() + (ips.length() > 0 ? " (" + ips + ")" : "")))
          .append(",\"hot\":").append(hot)
+         .append(",\"vpn\":").append(quote(PixebVpn.state + (PixebVpn.second.isEmpty() ? "" : " · VPN 2 : " + PixebVpn.second)))
          .append(",\"id\":").append(quote(webId(this)));
         StringBuilder lg = new StringBuilder();
         synchronized (AaLink.LOG) {
@@ -614,12 +617,26 @@ public class PixebService extends Service implements AaLink.Listener {
     private static long publishedAt = 0;
     private static volatile long stopPostedAt = 0;
     static volatile String publishState = "pas encore";
+    private static volatile Thread publisher;
+
+    /** Republie tout de suite (le VPN vient de démarrer ou de s'arrêter). */
+    static void republish() {
+        published = "";
+        Thread t = publisher;
+        if (t != null) t.interrupt();
+    }
 
     /** Publie l'adresse actuelle du partage (ex. 10-60-166-176) pour que la page la retrouve. */
     private void publishHost() {
         byte[] ip = hotspotIp();
-        if (ip == null) return;
-        String h = (ip[0] & 0xff) + "-" + (ip[1] & 0xff) + "-" + (ip[2] & 0xff) + "-" + (ip[3] & 0xff);
+        if (ip == null) {
+            if (!"partage de connexion introuvable".equals(publishState)) AaLink.log("Publication en attente : partage de connexion introuvable");
+            publishState = "partage de connexion introuvable";
+            return;
+        }
+        // VPN actif : la voiture passe par l'adresse publique fixe ; sinon par l'adresse du partage
+        String h = PixebVpn.up ? PixebVpn.HOST
+                : (ip[0] & 0xff) + "-" + (ip[1] & 0xff) + "-" + (ip[2] & 0xff) + "-" + (ip[3] & 0xff);
         // ntfy.sh ne garde les messages que 12 h : on republie au moins toutes les 30 min
         // (et aussi si un « arrêté » a été publié après notre adresse, en cas d'arrêt et redémarrage rapides)
         if (h.equals(published) && System.currentTimeMillis() - publishedAt < 30 * 60 * 1000 && stopPostedAt < publishedAt) return;
