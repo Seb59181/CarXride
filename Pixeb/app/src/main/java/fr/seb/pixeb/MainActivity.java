@@ -274,7 +274,7 @@ public class MainActivity extends Activity {
             if (req == 20) exportSettings(data.getData()); else importSettings(data.getData());
             return;
         }
-        if (req == 7 && res == RESULT_OK) {
+        if ((req == 7 || req == 8) && res == RESULT_OK) {
             PixebVpn.cancelAsk(this);
             if (PixebService.running) PixebVpn.start(this);
         }
@@ -510,7 +510,9 @@ public class MainActivity extends Activity {
         step(col, 4, "Connecter la voiture au Wi-Fi du téléphone",
                 "Sur l'écran de la voiture, connecte-toi au réseau Wi-Fi du téléphone. Elle s'y reconnectera ensuite toute seule.\n"
                         + "Important : dans les réglages Wi-Fi de la voiture, choisis ce réseau et coche l'option pour rester "
-                        + "connecté en roulant (D). Sinon, le Wi-Fi se coupe dès que tu passes en D.");
+                        + "connecté en roulant (D). Sinon, le Wi-Fi se coupe dès que tu passes en D.\n"
+                        + "Coupe AdGuard (ou tout autre VPN) pendant le trajet : CarXride utilise un VPN local pour que la voiture "
+                        + "joigne le téléphone, et Android n'en accepte qu'un à la fois.");
         LinearLayout s5 = step(col, 5, "Lancer CarXride et ouvrir le navigateur de la voiture",
                 "Touche la grande tuile de l'accueil (ou laisse le Bluetooth la lancer tout seul), puis ouvre cette adresse "
                         + "dans le navigateur de la voiture et mets-la en favori (celle-ci, pas l'adresse en 10-… qui s'affiche ensuite). La première fois, touche « Continuer » sur le téléphone.");
@@ -790,7 +792,7 @@ public class MainActivity extends Activity {
         // 4b. VPN
         LinearLayout vp = card(col);
         LinearLayout vt2 = hrow();
-        vt2.addView(section("Adresse fixe (VPN)"));
+        vt2.addView(section("Accès de la voiture (VPN)"));
         vp.addView(vt2);
         vpnState = text("", 12, MUTE, false);
         vpnState.setPadding(0, dp(6), 0, 0);
@@ -798,7 +800,31 @@ public class MainActivity extends Activity {
         LinearLayout vin = vcol();
         vin.setPadding(0, dp(10), 0, 0);
         vp.addView(vin);
-        vp.setVisibility(android.view.View.GONE); // VPN abandonné (la voiture passe par la page publique en HTTPS)
+        TextView vex = text("La Tesla refuse les adresses privées du partage de connexion., CarXride donne au "
+                + "téléphone une adresse publique fixe (" + PixebVpn.VIP + ") par un VPN local : rien ne sort sur internet. "
+                + "Un seul VPN à la fois : coupe AdGuard pendant le trajet.", 11, DIM, false);
+        vex.setPadding(0, dp(6), 0, 0);
+        vin.addView(vex);
+        switchRow(vin, "Adresse fixe pour la voiture", "VPN local démarré avec CarXride", "vpn", true);
+        final TextView vm = smallAction("Variante : " + PixebVpn.modeLabel(PixebVpn.mode(this)), null);
+        vm.setOnClickListener(v -> {
+            final String[] keys = {"full", "bypass", "minimal"};
+            String[] labels = {" (recommandé)", "Contournable", "Minimal (seule l'adresse fixe)"};
+            int cur = java.util.Arrays.asList(keys).indexOf(PixebVpn.mode(this));
+            new AlertDialog.Builder(this).setTitle("Variante du VPN")
+                    .setSingleChoiceItems(labels, Math.max(0, cur), (d, w) -> {
+                        sp.edit().putString("vpn_mode", keys[w]).apply();
+                        vm.setText("Variante : " + PixebVpn.modeLabel(keys[w]));
+                        d.dismiss();
+                        if (PixebService.running && sp.getBoolean("vpn", true)) {
+                            PixebVpn.stop(this);
+                            h.postDelayed(() -> PixebVpn.start(this), 800);
+                        }
+                    }).show();
+        });
+        LinearLayout.LayoutParams vmp = new LinearLayout.LayoutParams(-2, -2);
+        vmp.topMargin = dp(8);
+        vin.addView(vm, vmp);
 
         // 4c. Temps de connexion
         LinearLayout tc = card(col);
@@ -1377,6 +1403,13 @@ public class MainActivity extends Activity {
     // ================================================================== actions
 
     private void start() {
+        // Accord du VPN demandé ici (une fenêtre d'Android, la première fois ou après AdGuard)
+        if (sp.getBoolean("vpn", true)) {
+            Intent i = VpnService.prepare(this);
+            if (i != null) {
+                try { startActivityForResult(i, 8); } catch (Exception e) { AaLink.log("VPN : " + e.getMessage()); }
+            }
+        }
         startForegroundService(new Intent(this, PixebService.class));
     }
 
@@ -1494,9 +1527,9 @@ public class MainActivity extends Activity {
         boolean other = PixebVpn.otherVpn(this);
         addrLabel.setText("ADRESSE DANS LE NAVIGATEUR");
         addrLabel.setTextColor(DIM);
-        vpnState.setText(PixebVpn.up ? "● Actif : " + PixebVpn.VIP + " (" + PixebVpn.answered + " paquets reçus)"
-                : other ? "● Un autre VPN est actif (AdGuard…). Au démarrage, CarXride prend sa place pour l'adresse fixe ; pense à relancer AdGuard après le trajet."
-                : "● Inactif (démarre avec CarXride)");
+        vpnState.setText(PixebVpn.up ? "● " + PixebVpn.state
+                : other ? "● Un autre VPN est actif (AdGuard…) : coupe-le, la voiture ne pourra pas joindre le téléphone."
+                : run ? "● " + PixebVpn.state : "● Inactif (démarre avec CarXride)");
         vpnState.setTextColor(PixebVpn.up ? GREEN_T : other ? Color.parseColor("#FBBF24") : MUTE);
 
         carView.setState(run && aa ? (PixebService.clients > 0 ? 3 : 2) : (run || (hot && serverUp)) ? 1 : 0);

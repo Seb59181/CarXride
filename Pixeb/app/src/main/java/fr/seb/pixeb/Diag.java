@@ -36,6 +36,10 @@ final class Diag {
             line(r, free ? "✔" : "✖", "Économie de batterie", free ? "CarXride non restreint" : "restreint : Android peut couper CarXride (Paramètres → batterie)");
         } catch (Exception ignored) { }
         line(r, PixebService.aaConnected ? "✔" : "•", "Android Auto", PixebService.aaStatus);
+        boolean vpnOn = c.getSharedPreferences("pixeb", Context.MODE_PRIVATE).getBoolean("vpn", true);
+        line(r, PixebVpn.up ? "✔" : vpnOn ? "✖" : "•", "VPN (adresse fixe " + PixebVpn.VIP + ")",
+                PixebVpn.state + (PixebVpn.second.isEmpty() ? "" : " · VPN 2 : " + PixebVpn.second)
+                + (!PixebVpn.up && PixebVpn.otherVpn(c) ? " · un autre VPN (AdGuard ?) est actif" : ""));
         push.run();
 
         r.append("\n— Réseau —\n");
@@ -46,8 +50,8 @@ final class Diag {
             return;
         }
         String dotted = (ip[0] & 0xff) + "." + (ip[1] & 0xff) + "." + (ip[2] & 0xff) + "." + (ip[3] & 0xff);
-        String h = dotted.replace('.', '-');
-        line(r, "✔", "Partage de connexion", dotted);
+        String h = PixebVpn.up ? PixebVpn.HOST : dotted.replace('.', '-');
+        line(r, "✔", "Partage de connexion", dotted + (PixebVpn.up ? " (la voiture passe par " + PixebVpn.VIP + ")" : " (sans VPN : la Tesla refusera cette adresse privée)"));
         push.run();
 
         // Internet et adresse publiée
@@ -73,9 +77,10 @@ final class Diag {
 
         // Nom du téléphone
         String name = h + ".local-ip.sh";
+        String want = h.replace('-', '.');
         try {
             String got = InetAddress.getByName(name).getHostAddress();
-            line(r, got.equals(dotted) ? "✔" : "✖", "Nom " + name, "→ " + got);
+            line(r, got.equals(want) ? "✔" : "✖", "Nom " + name, "→ " + got);
         } catch (Exception e) {
             line(r, "✖", "Nom " + name, "non résolu (" + e.getMessage() + ") : DNS du téléphone (DNS privé, AdGuard ?)");
         }
@@ -116,7 +121,7 @@ final class Diag {
                 line(r, "•", "Écrans connectés", a < 0 ? "?" : dj.substring(a + 11, dj.indexOf('"', a + 11)));
             } catch (Exception ignored) { }
         }
-        line(r, "•", "Rappel", "dans la voiture : Wi-Fi du téléphone avec « rester connecté en roulant (D) » coché");
+        line(r, "•", "Rappel", "dans la voiture : Wi-Fi du téléphone avec « rester connecté en roulant (D) » coché ; AdGuard coupé");
     }
 
     /** GET simple ; tls=true : vérification normale du certificat et du nom (comme un navigateur). */
