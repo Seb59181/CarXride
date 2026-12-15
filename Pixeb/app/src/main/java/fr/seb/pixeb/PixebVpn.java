@@ -6,13 +6,13 @@ import android.net.VpnService;
 import android.os.ParcelFileDescriptor;
 
 /**
- * VPN de CarXride : il porte sur le téléphone une adresse publique fixe (VIP).
+ * VPN de CarXride, il porte sur le téléphone une adresse publique fixe (VIP).
  * Le pare-feu de la Tesla refuse toute adresse privée (10.x, 192.168.x) ; il laisse passer celle-ci.
  * Le téléphone étant la passerelle Wi-Fi de la voiture, la connexion arrive sur lui et la page
  * https://1-2-3-4.local-ip.sh:8443/ (certificat *.local-ip.sh) s'ouvre. Rien n'est lu dans le VPN.
  *
  * Trois variantes, choisies dans les Paramètres :
- *  - « référence »   : (adresse /24, tout le trafic, Android Auto exclu, puis second VPN) ;
+ *  - « full »    : standard (adresse /24, tout le trafic, Android Auto exclu, puis second VPN) ;
  *  - « bypass »  : pareil, mais les applis peuvent contourner le VPN ;
  *  - « minimal » : seule l'adresse fixe passe dans le VPN.
  */
@@ -28,11 +28,12 @@ public class PixebVpn extends VpnService {
     private ParcelFileDescriptor tun;
 
     static String mode(Context c) {
-        return c.getSharedPreferences("pixeb", Context.MODE_PRIVATE).getString("vpn_mode", "full");
+        String m = c.getSharedPreferences("pixeb", Context.MODE_PRIVATE).getString("vpn_mode", "full");
+        return "bypass".equals(m) || "minimal".equals(m) ? m : "full";
     }
 
     static String modeLabel(String m) {
-        return "bypass".equals(m) ? "contournable" : "minimal".equals(m) ? "minimal" : "";
+        return "bypass".equals(m) ? "contournable" : "minimal".equals(m) ? "minimal" : "standard";
     }
 
     static boolean allowed(Context c) {
@@ -125,7 +126,7 @@ public class PixebVpn extends VpnService {
             up = true;
             state = "actif : " + VIP + " (" + modeLabel(m) + ")";
             AaLink.log("VPN " + state + " : la voiture ouvrira https://" + HOST + ".local-ip.sh:8443/");
-            // : second VPN juste après le premier (son résultat est noté dans le journal)
+            // Second VPN juste après le premier (son résultat est noté dans le journal)
             if ("full".equals(m)) {
                 try { startService(new Intent(this, PixebVpn2.class)); } catch (Exception e) { second = "non lancé : " + e.getMessage(); }
             }

@@ -800,7 +800,7 @@ public class MainActivity extends Activity {
         LinearLayout vin = vcol();
         vin.setPadding(0, dp(10), 0, 0);
         vp.addView(vin);
-        TextView vex = text("La Tesla refuse les adresses privées du partage de connexion., CarXride donne au "
+        TextView vex = text("La voiture refuse les adresses privées du partage de connexion. CarXride donne donc au "
                 + "téléphone une adresse publique fixe (" + PixebVpn.VIP + ") par un VPN local : rien ne sort sur internet. "
                 + "Un seul VPN à la fois : coupe AdGuard pendant le trajet.", 11, DIM, false);
         vex.setPadding(0, dp(6), 0, 0);
@@ -809,7 +809,7 @@ public class MainActivity extends Activity {
         final TextView vm = smallAction("Variante : " + PixebVpn.modeLabel(PixebVpn.mode(this)), null);
         vm.setOnClickListener(v -> {
             final String[] keys = {"full", "bypass", "minimal"};
-            String[] labels = {" (recommandé)", "Contournable", "Minimal (seule l'adresse fixe)"};
+            String[] labels = {"Standard (recommandé)", "Contournable", "Minimal (seule l'adresse fixe)"};
             int cur = java.util.Arrays.asList(keys).indexOf(PixebVpn.mode(this));
             new AlertDialog.Builder(this).setTitle("Variante du VPN")
                     .setSingleChoiceItems(labels, Math.max(0, cur), (d, w) -> {

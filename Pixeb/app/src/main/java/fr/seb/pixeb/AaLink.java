@@ -69,7 +69,7 @@ final class AaLink implements Runnable {
 
     static int density() { return Math.max(40, Math.round(100f * H / 720f * scale / 100f)); }
 
-    /** Numérotation classique des canaux () : tactile 1, capteurs 2, vidéo 3. */
+    /** Numérotation classique des canaux : tactile 1, capteurs 2, vidéo 3. */
     private static final int CH_CTRL = 0, CH_INPUT = 1, CH_SENSOR = 2, CH_VIDEO = 3;
     /** Audio : seuls les sons système passent par CarXride (le reste reste en Bluetooth). */
     private static final int CH_MIC = 4, CH_SYSAUDIO = 6, CH_PLAYBACK = 9;
@@ -562,10 +562,10 @@ final class AaLink implements Runnable {
     static volatile int margin = 206;
 
     /**
-     * Description de l'écran, reprise de celle de référence (capturée avec le mode diagnostic) :
+     * Description de l'écran (capturée avec le mode diagnostic) :
      * tactile canal 1, capteurs canal 2, vidéo canal 3 (1280×720, 30 i/s, 120 dpi, marge réglable),
      * micro canal 4, sons système canal 6, lecture média canal 9, identité « Desktop Head Unit ».
-     * Avec une marge de 206, les octets sont identiques à la référence.
+     * Avec une marge de 206, les octets correspondent à la référence.
      */
     static byte[] sdp(int marginWidth) {
         byte[] keys = {1, 2, 3, 4, 5, 6, 0x13, 0x14, 0x15, 0x16, 0x17, 0x54, 0x55, 0x57, 0x58};

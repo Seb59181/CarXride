@@ -395,7 +395,7 @@ function renderDiag(){
   o+=row('in','Identifiant',ID||'aucun (adresse sans ?id=…)');
   const n=D.ntfy;
   o+=row(!n?'wt':n.ok?'ok':'ko','Internet (ntfy.sh)',!n?'test en cours…':n.ok?'joignable':'injoignable : '+n.err);
-  if(n&&n.ok&&n.h&&n.h!=='0'&&!/^1-2-3-4$/.test(n.h))o+=row('ko','Accès par le VPN','non : adresse privée du partage, la Tesla la refuse (VPN de CarXride inactif ? AdGuard ?)');
+  if(n&&n.ok&&n.h&&n.h!=='0'&&!/^1-2-3-4$/.test(n.h))o+=row('ko','Accès par le VPN','non : adresse privée du partage, la voiture la refuse (VPN de CarXride inactif ? AdGuard ?)');
   if(n&&n.ok)o+=row(n.h&&n.h!=='0'?'ok':'ko','Adresse publiée',n.h==='0'?'CarXride arrêté sur le téléphone':n.h?n.h.replace(/-/g,'.')+' (il y a '+ago(Date.now()-n.at*1000)+')':'aucune (CarXride jamais démarré, ou plus de 12 h)');
   if(LAUNCHER)o+=row(keep('cx_h')?'in':'wt','Dernière adresse connue',keep('cx_h')?keep('cx_h').replace(/-/g,'.'):'aucune');
   o+=row(!dnsRes?'wt':dnsRes.err?'ko':dnsRes.a.indexOf(dnsRes.want)>=0?'ok':'ko','Nom du téléphone (DNS public)',!dnsRes?'test en cours…':dnsRes.err?dnsRes.err:host()+'.local-ip.sh → '+(dnsRes.a||'aucune réponse'));
