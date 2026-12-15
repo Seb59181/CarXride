@@ -5,7 +5,7 @@ import android.net.VpnService;
 import android.os.ParcelFileDescriptor;
 
 /**
- * Second VPN lancé juste après le premier, comme le fait TaaDa : il ne vise qu'une « appli » qui n'existe pas.
+ * Second VPN lancé juste après le premier : il ne vise qu'une « appli » qui n'existe pas.
  * Son effet exact sur ce téléphone est noté dans le journal (établi, refusé…).
  */
 public class PixebVpn2 extends VpnService {

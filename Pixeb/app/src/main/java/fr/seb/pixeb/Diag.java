@@ -51,7 +51,7 @@ final class Diag {
         }
         String dotted = (ip[0] & 0xff) + "." + (ip[1] & 0xff) + "." + (ip[2] & 0xff) + "." + (ip[3] & 0xff);
         String h = PixebVpn.up ? PixebVpn.HOST : dotted.replace('.', '-');
-        line(r, "✔", "Partage de connexion", dotted + (PixebVpn.up ? " (la voiture passe par " + PixebVpn.VIP + ")" : " (sans VPN : la Tesla refusera cette adresse privée)"));
+        line(r, "✔", "Partage de connexion", dotted + (PixebVpn.up ? " (la voiture passe par " + PixebVpn.VIP + ")" : " (sans VPN : la voiture refusera cette adresse privée)"));
         push.run();
 
         // Internet et adresse publiée

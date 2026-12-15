@@ -87,7 +87,7 @@ public class PixebService extends Service implements AaLink.Listener {
             }
         }, "carx-publish");
         publisher.start();
-        // VPN façon TaaDa : adresse publique fixe sur le téléphone (la Tesla refuse les adresses privées)
+        // VPN local : adresse publique fixe sur le téléphone (la voiture refuse les adresses privées)
         if (sp.getBoolean("vpn", true)) PixebVpn.start(this);
         new Thread(this::timer, "carx-timer").start();
         if (thermalListener == null) watchThermal();
