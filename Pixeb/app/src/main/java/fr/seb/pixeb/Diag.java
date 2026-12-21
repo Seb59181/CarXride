@@ -38,8 +38,11 @@ final class Diag {
         line(r, PixebService.aaConnected ? "✔" : "•", "Android Auto", PixebService.aaStatus);
         boolean vpnOn = c.getSharedPreferences("pixeb", Context.MODE_PRIVATE).getBoolean("vpn", true);
         line(r, PixebVpn.up ? "✔" : vpnOn ? "✖" : "•", "VPN (adresse fixe " + PixebVpn.VIP + ")",
-                PixebVpn.state + (PixebVpn.second.isEmpty() ? "" : " · VPN 2 : " + PixebVpn.second)
+                PixebVpn.state
                 + (!PixebVpn.up && PixebVpn.otherVpn(c) ? " · un autre VPN (AdGuard ?) est actif" : ""));
+        String twin = Guard.conflictId;
+        line(r, twin.isEmpty() ? "✔" : "✖", "Une seule CarXride en marche",
+                twin.isEmpty() ? "oui" : "non : une autre (" + twin + ") répond à la voiture. Force son arrêt.");
         push.run();
 
         r.append("\n— Réseau —\n");

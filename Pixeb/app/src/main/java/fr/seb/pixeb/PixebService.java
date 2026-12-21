@@ -53,6 +53,14 @@ public class PixebService extends Service implements AaLink.Listener {
     private byte[] config;
     private final List<byte[]> gop = new ArrayList<>();
     private int gopBytes = 0;
+    /** Vrai si « gop » commence par une image complète : sans elle, un écran qui arrive ne peut rien décoder. */
+    private boolean gopKey = false;
+
+    /** Demande à Android Auto de repartir d'une image complète. */
+    private void freshImage() {
+        AaLink l = aa;
+        if (l != null) l.freshImage();
+    }
     private final CopyOnWriteArrayList<Client> wsClients = new CopyOnWriteArrayList<>();
 
     @Override
@@ -79,6 +87,7 @@ public class PixebService extends Service implements AaLink.Listener {
         new Thread(this::serve, "pixeb-http").start();
         new Thread(this::serveTls, "pixeb-https").start();
         new Thread(this::watchCert, "carx-cert").start();
+        Guard.start(this);
         published = "";
         publisher = new Thread(() -> {
             while (running) {
@@ -341,7 +350,7 @@ public class PixebService extends Service implements AaLink.Listener {
     public void onStatus(String status, boolean connected) {
         aaStatus = status;
         aaConnected = connected;
-        if (!connected) synchronized (vlock) { config = null; gop.clear(); gopBytes = 0; }
+        if (!connected) synchronized (vlock) { config = null; gop.clear(); gopBytes = 0; gopKey = false; }
         broadcastText(statusJson());
         CarWidget.update(this);
     }
@@ -373,7 +382,8 @@ public class PixebService extends Service implements AaLink.Listener {
             if (isConfig) {
                 config = data;
             } else {
-                if (key || gopBytes > 6_000_000) { gop.clear(); gopBytes = 0; }
+                if (key) { gop.clear(); gopBytes = 0; gopKey = true; }
+                else if (gopBytes > 6_000_000) { gop.clear(); gopBytes = 0; gopKey = false; }
                 gop.add(data);
                 gopBytes += data.length;
             }
@@ -423,7 +433,7 @@ public class PixebService extends Service implements AaLink.Listener {
          .append(",\"tlsLastFail\":").append(quote(tlsLastFail))
          .append(",\"clients\":").append(quote(wsClients.size() + (ips.length() > 0 ? " (" + ips + ")" : "")))
          .append(",\"hot\":").append(hot)
-         .append(",\"vpn\":").append(quote(PixebVpn.state + (PixebVpn.second.isEmpty() ? "" : " · VPN 2 : " + PixebVpn.second)))
+         .append(",\"vpn\":").append(quote(PixebVpn.state))
          .append(",\"id\":").append(quote(webId(this)));
         StringBuilder lg = new StringBuilder();
         synchronized (AaLink.LOG) {
@@ -517,14 +527,22 @@ public class PixebService extends Service implements AaLink.Listener {
     // ------------------------------------------------------- HTTP + WebSocket
 
     private void serve() {
-        try {
-            server = new ServerSocket(PORT, 50, InetAddress.getByName("0.0.0.0"));
+        boolean told = false;
+        while (running) try {
+            server = new ServerSocket();
             server.setReuseAddress(true);
+            server.bind(new java.net.InetSocketAddress(InetAddress.getByName("0.0.0.0"), PORT), 50);
+            told = false;
             while (running) {
                 Socket s = server.accept();
                 new Thread(() -> handle(s), "pixeb-req").start();
             }
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            if (!running) return;
+            if (!told) { AaLink.log("Port " + PORT + " : " + e.getMessage() + " (nouvel essai)"); told = true; }
+            try { if (server != null) server.close(); } catch (Exception ignored) { }
+            sleepQuiet(2000);
+        }
     }
 
     static final int TLS_PORT = 8443;
@@ -628,14 +646,21 @@ public class PixebService extends Service implements AaLink.Listener {
 
     /** Publie l'adresse actuelle du partage (ex. 10-60-166-176) pour que la page la retrouve. */
     private void publishHost() {
+        boolean fixed = PixebVpn.up;
+        // L'adresse fixe est en train d'être posée : on l'attend, au lieu de publier une adresse que la voiture refuse
+        if (!fixed && getSharedPreferences("pixeb", MODE_PRIVATE).getBoolean("vpn", true)
+                && System.currentTimeMillis() - sessionStart < 15000) {
+            publishState = "en attente de l'adresse fixe";
+            return;
+        }
         byte[] ip = hotspotIp();
-        if (ip == null) {
+        if (ip == null && !fixed) {
             if (!"partage de connexion introuvable".equals(publishState)) AaLink.log("Publication en attente : partage de connexion introuvable");
             publishState = "partage de connexion introuvable";
             return;
         }
         // VPN actif : la voiture passe par l'adresse publique fixe ; sinon par l'adresse du partage
-        String h = PixebVpn.up ? PixebVpn.HOST
+        String h = fixed ? PixebVpn.HOST
                 : (ip[0] & 0xff) + "-" + (ip[1] & 0xff) + "-" + (ip[2] & 0xff) + "-" + (ip[3] & 0xff);
         // ntfy.sh ne garde les messages que 12 h : on republie au moins toutes les 30 min
         // (et aussi si un « arrêté » a été publié après notre adresse, en cas d'arrêt et redémarrage rapides)
@@ -832,10 +857,13 @@ public class PixebService extends Service implements AaLink.Listener {
             if (clients == 1) buzz(true);
             CarWidget.update(PixebService.this);
             text(statusJson());
+            boolean needKey = false;
             synchronized (vlock) {
                 if (config != null) video(config);
-                for (byte[] f : gop) video(f);
+                if (gopKey) for (byte[] f : gop) video(f);
+                else if (config != null) needKey = true;
             }
+            if (needKey) freshImage();
             Thread w = new Thread(this::writer, "pixeb-ws-w");
             w.start();
             new Thread(this::pinger, "pixeb-ws-ping").start();
@@ -886,22 +914,25 @@ public class PixebService extends Service implements AaLink.Listener {
             if (!open) return;
             long q;
             synchronized (this) { q = queued; }
-            // Écran trop lent : on vide et on repart de la dernière image clé
-            if (q > 2_000_000) slow();
-            if (q > 8_000_000) {
+            // Écran trop lent : on vide et on repart d'une image complète (3 Mo ≈ 6 s de retard, l'image paraît figée)
+            if (q > 1_000_000) slow();
+            if (q > 3_000_000) {
                 AaLink.log("réseau trop lent vers le navigateur : images sautées");
                 synchronized (this) {
                     java.util.ArrayList<byte[]> drop = new java.util.ArrayList<>();
                     queue.drainTo(drop);
                     for (byte[] d : drop) queued -= d.length;
-                    synchronized (vlock) {
-                        if (config != null) push(frame(2, config));
-                        for (byte[] g : gop) push(frame(2, g));
-                    }
                 }
+                resync();
                 return;
             }
             push(f);
+        }
+
+        /** Des images ont été sautées : la page attend une image complète, demandée hors de ce fil. */
+        private void resync() {
+            text("{\"key\":1}");
+            new Thread(PixebService.this::freshImage, "carx-key").start();
         }
 
         private synchronized void push(byte[] f) {
@@ -942,7 +973,12 @@ public class PixebService extends Service implements AaLink.Listener {
                 if ((b1 & 0x80) != 0) for (int i = 0; i < p.length; i++) p[i] ^= mask[i & 3];
                 if (op == 8) return;
                 if (op == 9) { enqueue(frame(10, p)); continue; }
-                if (op == 1) command(new String(p, StandardCharsets.UTF_8));
+                if (op == 1) {
+                    String s = new String(p, StandardCharsets.UTF_8);
+                    if (s.equals("p")) text("{\"p\":1}"); // la page vérifie que la liaison répond
+                    else if (s.equals("k")) { AaLink.log("image figée dans la voiture : image complète demandée"); freshImage(); }
+                    else command(s);
+                }
             }
         }
 

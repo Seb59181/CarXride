@@ -6,35 +6,29 @@ import android.net.VpnService;
 import android.os.ParcelFileDescriptor;
 
 /**
- * VPN de CarXride, il porte sur le téléphone une adresse publique fixe (VIP).
- * Le pare-feu de la Tesla refuse toute adresse privée (10.x, 192.168.x) ; il laisse passer celle-ci.
- * Le téléphone étant la passerelle Wi-Fi de la voiture, la connexion arrive sur lui et la page
- * https://1-2-3-4.local-ip.sh:8443/ (certificat *.local-ip.sh) s'ouvre. Rien n'est lu dans le VPN.
+ * Adresse publique fixe portée par le téléphone (VIP), sur laquelle la voiture ouvre la page.
  *
- * Trois variantes, choisies dans les Paramètres :
- *  - « full »    : standard (adresse /24, tout le trafic, Android Auto exclu, puis second VPN) ;
- *  - « bypass »  : pareil, mais les applis peuvent contourner le VPN ;
- *  - « minimal » : seule l'adresse fixe passe dans le VPN.
+ * La voiture refuse les adresses privées du partage de connexion. Un tunnel local donne donc au téléphone une
+ * adresse publique. Mais depuis Android 13, un paquet venu du Wi-Fi vers l'adresse d'un VPN en service est jeté.
+ * D'où le relais, en deux temps, dans ce seul service :
+ *  1. le tunnel « porteur » pose l'adresse VIP sur le téléphone ;
+ *  2. le tunnel « veille », avec une adresse de documentation, devient le VPN officiel. Le porteur n'est plus un
+ *     VPN pour Android, mais tant qu'il reste ouvert le noyau garde VIP comme adresse du téléphone.
+ *
+ * Aucune route générale : le trafic des autres applis et d'Android Auto ne passe jamais ici.
  */
 public class PixebVpn extends VpnService {
 
     /** Adresse fixe de CarXride sur le téléphone, et son nom pour la page. */
     public static final String VIP = "1.2.3.4";
     public static final String HOST = "1-2-3-4";
-    static volatile int answered = 0;
+    /** Adresse réservée à la documentation (RFC 5737) : elle n'appartient à personne. */
+    private static final String IDLE = "198.51.100.1";
 
     public static volatile boolean up = false;
-    static volatile String state = "arrêté", second = "";
-    private ParcelFileDescriptor tun;
-
-    static String mode(Context c) {
-        String m = c.getSharedPreferences("pixeb", Context.MODE_PRIVATE).getString("vpn_mode", "full");
-        return "bypass".equals(m) || "minimal".equals(m) ? m : "full";
-    }
-
-    static String modeLabel(String m) {
-        return "bypass".equals(m) ? "contournable" : "minimal".equals(m) ? "minimal" : "standard";
-    }
+    static volatile String state = "arrêté";
+    private ParcelFileDescriptor carrier, idle;
+    private boolean opening = false;
 
     static boolean allowed(Context c) {
         try { return VpnService.prepare(c) == null; } catch (Exception e) { return false; }
@@ -99,67 +93,98 @@ public class PixebVpn extends VpnService {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && "stop".equals(intent.getAction())) {
-            close();
+            close("arrêté");
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (tun != null) return START_STICKY;
-        String m = mode(this);
-        try {
-            Builder b = new Builder().setSession("CarXride");
-            if ("minimal".equals(m)) {
-                b.addAddress(VIP, 32).addRoute(VIP, 32).allowBypass();
-            } else {
-                b.addAddress(VIP, 24).addDnsServer("8.8.8.8");
-                try { b.addDisallowedApplication("com.google.android.projection.gearhead"); }
-                catch (Exception e) { AaLink.log("VPN : Android Auto non exclu (" + e.getMessage() + ")"); }
-                b.addRoute("0.0.0.0", 0);
-                if ("bypass".equals(m)) b.allowBypass();
-            }
-            tun = b.establish();
-            if (tun == null) {
-                state = "refusé par Android (accord manquant)";
-                AaLink.log("VPN : " + state);
-                stopSelf();
-                return START_NOT_STICKY;
-            }
-            up = true;
-            state = "actif : " + VIP + " (" + modeLabel(m) + ")";
-            AaLink.log("VPN " + state + " : la voiture ouvrira https://" + HOST + ".local-ip.sh:8443/");
-            // Second VPN juste après le premier (son résultat est noté dans le journal)
-            if ("full".equals(m)) {
-                try { startService(new Intent(this, PixebVpn2.class)); } catch (Exception e) { second = "non lancé : " + e.getMessage(); }
-            }
-            PixebService.republish();
-        } catch (Exception e) {
-            state = "erreur : " + e.getClass().getSimpleName() + " " + e.getMessage();
-            AaLink.log("VPN " + state);
-            close();
+        synchronized (this) {
+            if (opening || up) return START_NOT_STICKY;
+            opening = true;
         }
-        return START_STICKY;
+        state = "démarrage…";
+        new Thread(this::open, "carx-adresse").start();
+        return START_NOT_STICKY;
     }
 
+    /** Pose l'adresse, puis passe le relais au tunnel de veille. */
+    private void open() {
+        String err = null;
+        ParcelFileDescriptor a = null, b = null;
+        try {
+            a = tunnel("CarXride", VIP, true);
+            if (a == null) err = "refusé par Android (accord manquant)";
+            else {
+                Thread.sleep(300); // laisse Android finir de poser l'adresse
+                b = tunnel("CarXride veille", IDLE, false);
+                if (b == null) err = "relais refusé par Android";
+            }
+        } catch (Exception e) {
+            err = "erreur : " + e.getClass().getSimpleName() + " " + e.getMessage();
+        }
+        synchronized (this) {
+            // « stop » reçu pendant l'ouverture : on referme
+            if (err == null && !opening) err = "arrêté";
+            opening = false;
+            if (err == null) {
+                carrier = a;
+                idle = b;
+                up = true;
+                state = "actif : " + VIP;
+            }
+        }
+        if (err != null) {
+            shut(b);
+            shut(a);
+            state = err;
+            AaLink.log("Adresse fixe : " + err);
+            stopSelf();
+        } else {
+            AaLink.log("Adresse fixe " + VIP + " posée, relais en veille : la voiture ouvrira https://" + HOST + ".local-ip.sh:8443/");
+        }
+        PixebService.republish();
+    }
+
+    /** Tunnel local limité à une seule adresse et à CarXride. */
+    private ParcelFileDescriptor tunnel(String name, String ip, boolean first) throws Exception {
+        Builder b = new Builder().setSession(name).addAddress(ip, 32).addRoute(ip, 32).allowBypass();
+        b.addAllowedApplication(getPackageName());
+        // Une liste d'applis différente oblige Android à créer un nouveau réseau pour le relais, au lieu de modifier l'ancien
+        if (first) try { b.addAllowedApplication("com.android.vending"); } catch (Exception ignored) { }
+        return b.establish();
+    }
+
+    /** Android retire le VPN : une autre appli VPN (ou l'accord retiré dans les réglages). */
     @Override
     public void onRevoke() {
-        state = "retiré par Android (un autre VPN a pris la place ?)";
-        AaLink.log("VPN " + state);
-        close();
+        close("retiré par Android (un autre VPN a pris la place ?)");
         stopSelf();
-        super.onRevoke();
     }
 
     @Override
     public void onDestroy() {
-        close();
+        close("arrêté");
         super.onDestroy();
     }
 
-    private void close() {
-        boolean was = up;
-        up = false;
-        try { stopService(new Intent(this, PixebVpn2.class)); } catch (Exception ignored) { }
-        try { if (tun != null) tun.close(); } catch (Exception ignored) { }
-        tun = null;
-        if (was) { state = "arrêté"; AaLink.log("VPN arrêté"); PixebService.republish(); }
+    private void close(String why) {
+        boolean was;
+        synchronized (this) {
+            was = up;
+            up = false;
+            opening = false;
+            shut(idle);
+            shut(carrier);
+            idle = null;
+            carrier = null;
+        }
+        if (was) {
+            state = why;
+            AaLink.log("Adresse fixe : " + why);
+            PixebService.republish();
+        }
+    }
+
+    private static void shut(ParcelFileDescriptor p) {
+        try { if (p != null) p.close(); } catch (Exception ignored) { }
     }
 }
