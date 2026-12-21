@@ -596,6 +596,27 @@ final class AaLink implements Runnable {
     // ------------------------------------------------------------ commandes
 
     /** action : 0 appui, 1 relâché, 2 glissé. Coordonnées en 1280×720. */
+    private volatile long freshAt = 0;
+
+    /**
+     * Android Auto n'envoie une image complète qu'au démarrage de la vidéo. On lui rend l'écran puis on le reprend :
+     * il relance la vidéo, en commençant par une image complète. Au plus une fois toutes les 5 s.
+     */
+    void freshImage() {
+        synchronized (this) {
+            long now = System.currentTimeMillis();
+            if (now - freshAt < 5000) return;
+            freshAt = now;
+        }
+        try {
+            send(CH_VIDEO, false, 0x8008, new byte[]{8, 2, 0x10, 1}, true);
+            sleep(250);
+            send(CH_VIDEO, false, 0x8008, new byte[]{8, 1, 0x10, 1}, true);
+        } catch (Exception e) {
+            log("image complète : " + e.getMessage());
+        }
+    }
+
     void touch(int action, int x, int y) {
         if (!ready) return;
         try {

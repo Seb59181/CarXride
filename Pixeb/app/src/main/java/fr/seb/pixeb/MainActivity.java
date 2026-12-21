@@ -806,25 +806,6 @@ public class MainActivity extends Activity {
         vex.setPadding(0, dp(6), 0, 0);
         vin.addView(vex);
         switchRow(vin, "Adresse fixe pour la voiture", "VPN local démarré avec CarXride", "vpn", true);
-        final TextView vm = smallAction("Variante : " + PixebVpn.modeLabel(PixebVpn.mode(this)), null);
-        vm.setOnClickListener(v -> {
-            final String[] keys = {"full", "bypass", "minimal"};
-            String[] labels = {"Standard (recommandé)", "Contournable", "Minimal (seule l'adresse fixe)"};
-            int cur = java.util.Arrays.asList(keys).indexOf(PixebVpn.mode(this));
-            new AlertDialog.Builder(this).setTitle("Variante du VPN")
-                    .setSingleChoiceItems(labels, Math.max(0, cur), (d, w) -> {
-                        sp.edit().putString("vpn_mode", keys[w]).apply();
-                        vm.setText("Variante : " + PixebVpn.modeLabel(keys[w]));
-                        d.dismiss();
-                        if (PixebService.running && sp.getBoolean("vpn", true)) {
-                            PixebVpn.stop(this);
-                            h.postDelayed(() -> PixebVpn.start(this), 800);
-                        }
-                    }).show();
-        });
-        LinearLayout.LayoutParams vmp = new LinearLayout.LayoutParams(-2, -2);
-        vmp.topMargin = dp(8);
-        vin.addView(vm, vmp);
 
         // 4c. Temps de connexion
         LinearLayout tc = card(col);

@@ -79,6 +79,8 @@ function lastHost(cb){
     D.ntfy={ok:true,h:last,at:at,when:Date.now()};cb(last,true,at);
   }).catch(function(e){D.ntfy={ok:false,err:String(e&&e.message||e),when:Date.now()};cb('',false,0)});
 }
+/** Vrai pour une adresse privée (partage de connexion) : la voiture la refuse, un ordinateur l'accepte. */
+function priv(h){return /^(10|127|192-168|172-(1[6-9]|2\d|3[01]))-/.test(h||'')}
 function phoneUrl(h){return 'https://'+h+'.local-ip.sh:8443/?id='+encodeURIComponent(ID)}
 
 let W=1280,H=720;
@@ -89,7 +91,7 @@ const v=document.getElementById('v'),stage=document.getElementById('stage'),wait
       msg=document.getElementById('msg'),dot=document.getElementById('dot'),batt=document.getElementById('batt');
 let ws=null,mux=null,connected=false,gotVideo=false;
 // Compteurs du diagnostic
-const D={t0:Date.now(),wsOpen:0,wsClose:0,lastClose:'',rx:0,drawn:0,decErr:'',decErrN:0,firstImg:0,fps:0,ntfy:null,status:''};
+const D={t0:Date.now(),wsOpen:0,wsClose:0,lastClose:'',rx:0,drawn:0,decErr:'',decErrN:0,firstImg:0,dead:0,frozen:0,fps:0,ntfy:null,status:''};
 
 
 function newMux(){
@@ -185,14 +187,33 @@ function show(){
 function setMsg(t){msg.innerHTML=(connected?'':'<span class="spin"></span>')+t.replace(/[<>&]/g,'')}
 
 let fails=0;
+let missed=0,seenDrawn=0,seenRx=0,stuckN=0;
+// Toutes les 2 s : la liaison répond-elle, et les images reçues sont-elles bien affichées ?
+setInterval(function(){
+  if(LAUNCHER||!ws||ws.readyState!==1){missed=0;return}
+  if(++missed>5){ // 10 s sans aucune réponse : liaison morte sans fermeture, on n'attend pas les minutes du navigateur
+    missed=0;D.dead++;const w=ws,f=w.onclose;w.onclose=w.onmessage=w.onerror=null;try{w.close()}catch(x){}
+    f({code:'sans réponse'});return;
+  }
+  cmd('p');
+  if(!useWC)return;
+  if(D.drawn!==seenDrawn){seenDrawn=D.drawn;seenRx=D.rx;stuckN=0;return}
+  if(D.rx-seenRx>20){ // des images arrivent mais rien ne s'affiche
+    seenRx=D.rx;D.frozen++;
+    if(++stuckN>3){stuckN=0;try{ws.close()}catch(x){}}else{newDec();cmd('k')}
+  }
+},2000);
 function connect(){
-  let opened=false;
+  let opened=false;missed=0;
   ws=new WebSocket(WSB+'/ws'+QS);
   ws.binaryType='arraybuffer';
   ws.onopen=function(){D.wsOpen++;opened=true;fails=0;resetVideo();sendSize();audioSent=false;audioReady()};
   ws.onmessage=function(e){
+    missed=0;
     if(typeof e.data==='string'){
       try{const s=JSON.parse(e.data);
+        if(s.p)return; // le téléphone répond : liaison vivante
+        if(s.key){if(useWC)newDec();return} // images sautées : attendre une image complète
         const was=connected;connected=!!s.c;
         if(typeof s.w==='number'&&s.w>0){W=s.w;H=s.h;CH=H}
         if(typeof s.m==='number'){MX=s.m/2;CW=W-s.m;layout()}
@@ -214,7 +235,7 @@ function connect(){
     connected=false;dot.classList.remove('on');setMsg('Téléphone injoignable… (CarXride démarré ? Wi-Fi du téléphone ?)');show();
     if(!opened)fails++;
     // Plusieurs échecs : l'adresse du partage a peut-être changé, ou CarXride est arrêté → on vérifie sur ntfy.sh
-    if(fails>=3&&ID&&/\.local-ip\.sh$/.test(location.hostname)){
+    if((fails>=3||!priv(location.hostname))&&ID&&/\.local-ip\.sh$/.test(location.hostname)){
       lastHost(function(h){
         if(h==='0'||(h&&location.hostname.indexOf(h+'.')!==0)){location.replace(HOME+'?id='+encodeURIComponent(ID)+'&back=1');return}
         setTimeout(connect,1500);
@@ -326,22 +347,32 @@ function tries(add){
   return t.length;
 }
 if(LAUNCHER&&BACK)tries(0);
+function probe(h,cb){
+  const im=new Image();let done=false;const end=function(ok){if(!done){done=true;cb(ok)}};
+  im.onload=function(){end(true)};im.onerror=function(){end(false)};setTimeout(function(){end(false)},6000);
+  im.src='https://'+h+'.local-ip.sh:8443/logo.png?'+Date.now();
+}
 function openPhone(h){tries(true);location.replace(phoneUrl(h))}
 function launch(){
   if(!ID){msg.textContent="Ouvre l'adresse complète affichée dans l'appli CarXride (avec ?id=… à la fin), puis mets-la en favori.";return}
   setMsg('Recherche du téléphone…');
   lastHost(function(h,ok){
     if(h==='0'){setMsg('CarXride n’est pas démarré sur le téléphone… (touche la voiture dans l’appli)');setTimeout(launch,3000);return}
-    if(h)keep('cx_h',h);
+    if(h)keep('cx_h_'+ID,h);
     // ntfy.sh injoignable ou rien de publié : la dernière adresse connue
-    const target=h||keep('cx_h');
+    const target=h||keep('cx_h_'+ID);
     if(!target){
       setMsg(!ok?'Pas d’internet pour trouver le téléphone… (partage de connexion allumé ?)':'Le téléphone n’a pas encore publié son adresse… (CarXride démarré ?)');
       setTimeout(launch,3000);return;
     }
     if(tries()>=2){setMsg('Le téléphone ne s’est pas ouvert : regarde le diagnostic');openDiag();return}
     setMsg(h?'Ouverture de CarXride…':'Pas de réponse d’internet : essai de la dernière adresse connue…');
-    openPhone(target);
+    if(priv(target)){openPhone(target);return}
+    // Adresse fixe : on vérifie que le téléphone répond avant d'y aller, pour ne jamais finir sur une page d'erreur
+    probe(target,function(ok){
+      if(ok){openPhone(target);return}
+      setMsg('Téléphone trouvé mais injoignable : la voiture est-elle sur son Wi-Fi ? Nouvel essai…');setTimeout(launch,3000);
+    });
   });
 }
 
@@ -351,7 +382,7 @@ let dgT=0,dgAuto=false,phoneDiag=null,phoneDiagErr='',dnsRes=null,wcRes={},direc
 function esc(t){return String(t==null?'':t).replace(/[&<>]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}
 function row(st,l,v){return '<div class="dr '+st+'"><i>'+({ok:'✔',ko:'✖',wt:'…',in:'•'}[st])+'</i><span>'+esc(l)+'</span><em>'+esc(v)+'</em></div>'}
 function ago(ms){const s=Math.round(ms/1000);return s<90?s+' s':s<5400?Math.round(s/60)+' min':Math.round(s/3600)+' h'}
-function host(){return (D.ntfy&&D.ntfy.h&&D.ntfy.h!=='0')?D.ntfy.h:(LAUNCHER?keep('cx_h'):(location.hostname.split('.')[0]))}
+function host(){return (D.ntfy&&D.ntfy.h&&D.ntfy.h!=='0')?D.ntfy.h:(LAUNCHER?keep('cx_h_'+ID):(location.hostname.split('.')[0]))}
 function openDiag(){dg.classList.remove('hide');refreshDiag();clearInterval(dgT);dgT=setInterval(refreshDiag,4000)}
 function closeDiag(){dg.classList.add('hide');clearInterval(dgT)}
 function refreshDiag(){
@@ -395,9 +426,9 @@ function renderDiag(){
   o+=row('in','Identifiant',ID||'aucun (adresse sans ?id=…)');
   const n=D.ntfy;
   o+=row(!n?'wt':n.ok?'ok':'ko','Internet (ntfy.sh)',!n?'test en cours…':n.ok?'joignable':'injoignable : '+n.err);
-  if(n&&n.ok&&n.h&&n.h!=='0'&&!/^1-2-3-4$/.test(n.h))o+=row('ko','Accès par le VPN','non : adresse privée du partage, la voiture la refuse (VPN de CarXride inactif ? AdGuard ?)');
+  if(n&&n.ok&&n.h&&n.h!=='0'&&priv(n.h))o+=row('ko','Accès par le VPN','non : adresse privée du partage, la voiture la refuse (VPN de CarXride inactif ? AdGuard ?)');
   if(n&&n.ok)o+=row(n.h&&n.h!=='0'?'ok':'ko','Adresse publiée',n.h==='0'?'CarXride arrêté sur le téléphone':n.h?n.h.replace(/-/g,'.')+' (il y a '+ago(Date.now()-n.at*1000)+')':'aucune (CarXride jamais démarré, ou plus de 12 h)');
-  if(LAUNCHER)o+=row(keep('cx_h')?'in':'wt','Dernière adresse connue',keep('cx_h')?keep('cx_h').replace(/-/g,'.'):'aucune');
+  if(LAUNCHER)o+=row(keep('cx_h_'+ID)?'in':'wt','Dernière adresse connue',keep('cx_h_'+ID)?keep('cx_h_'+ID).replace(/-/g,'.'):'aucune');
   o+=row(!dnsRes?'wt':dnsRes.err?'ko':dnsRes.a.indexOf(dnsRes.want)>=0?'ok':'ko','Nom du téléphone (DNS public)',!dnsRes?'test en cours…':dnsRes.err?dnsRes.err:host()+'.local-ip.sh → '+(dnsRes.a||'aucune réponse'));
   if(LAUNCHER){
     o+='<h3>Ouverture du téléphone</h3>';
@@ -408,7 +439,7 @@ function renderDiag(){
     o+='<h3>Connexion au téléphone</h3>';
     o+=row('ok','Page HTTPS du téléphone','chargée (certificat accepté)');
     const st=ws?['connexion','ouverte','fermeture','fermée'][ws.readyState]:'aucune';
-    o+=row(ws&&ws.readyState===1?'ok':'ko','Liaison vidéo (WebSocket)',st+' · ouvertures '+D.wsOpen+' · coupures '+D.wsClose+(D.lastClose?' · dernière : code '+D.lastClose:''));
+    o+=row(ws&&ws.readyState===1?'ok':'ko','Liaison vidéo (WebSocket)',st+' · ouvertures '+D.wsOpen+' · coupures '+D.wsClose+(D.dead?' · muettes '+D.dead:'')+(D.frozen?' · image figée '+D.frozen:'')+(D.lastClose?' · dernière : code '+D.lastClose:''));
     o+=row(connected?'ok':'wt','Android Auto',D.status||'?');
     o+=row(D.rx?'ok':'wt','Images reçues',D.rx+' · affichées '+D.drawn+' · '+D.fps+' img/s'+(D.firstImg?' · première après '+ago(D.firstImg-D.t0):''));
     o+=row(D.decErrN?'ko':'ok','Erreurs du décodeur',D.decErrN?D.decErrN+' · '+D.decErr:'aucune');
