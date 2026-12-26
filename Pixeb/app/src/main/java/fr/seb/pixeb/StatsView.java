@@ -20,8 +20,8 @@ public class StatsView extends View {
 
     public StatsView(Context c) {
         super(c);
-        empty.setColor(Color.parseColor("#1E293B"));
-        label.setColor(Color.parseColor("#64748B"));
+        empty.setColor(Color.parseColor("#0B0E12"));
+        label.setColor(Color.parseColor("#A9B4BF"));
         label.setTextAlign(Paint.Align.CENTER);
         label.setTextSize(10 * c.getResources().getDisplayMetrics().scaledDensity);
     }
@@ -39,7 +39,7 @@ public class StatsView extends View {
         long max = 1;
         for (long v : weeks) max = Math.max(max, v);
         bar.setShader(new LinearGradient(0, top, 0, bottom,
-                Color.parseColor("#22D3EE"), Color.parseColor("#6366F1"), Shader.TileMode.CLAMP));
+                Color.parseColor("#34E0A1"), Color.parseColor("#1B9C72"), Shader.TileMode.CLAMP));
         float rad = bw * 0.25f;
         for (int i = 0; i < n; i++) {
             float x = i * (bw + gap);

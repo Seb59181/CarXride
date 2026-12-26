@@ -58,19 +58,18 @@ current = act.getPackageManager().getPackageInfo(act.getPackageName(), 0).getLon
 current = 0;
 }
 info = new TextView(a);
-info.setTextColor(Color.parseColor("#9AA4AD"));
-info.setTextSize(12);
+info.setTextColor(Color.parseColor("#A9B4BF"));
+info.setTextSize(14);
 info.setPadding(0, dp(8), 0, dp(8));
 col.addView(info);
 btn = new Button(a);
 btn.setAllCaps(false);
 btn.setTextColor(Color.WHITE);
 GradientDrawable g = new GradientDrawable();
-g.setColor(Color.parseColor("#0B0F17"));
-g.setStroke(dp(1), Color.parseColor("#1E293B"));
-g.setCornerRadius(dp(12));
+g.setColor(Color.parseColor("#0B0E12"));
+g.setCornerRadius(dp(14));
 btn.setBackground(g);
-btn.setTextColor(Color.parseColor("#67E8F9"));
+btn.setTextColor(Color.parseColor("#8FF0CB"));
 btn.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
 btn.setOnClickListener(v -> {
 if (apkUrl != null) download();

@@ -9,9 +9,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.net.VpnService;
 import android.os.Build;
@@ -26,6 +30,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -45,21 +50,17 @@ import java.util.Locale;
  */
 public class MainActivity extends Activity {
 
-    // Couleurs (reprises du visuel CarXride)
-    private static final int BG = Color.parseColor("#0B0F17");
-    private static final int CARD = Color.parseColor("#111623");
-    private static final int FIELD = Color.parseColor("#0B0F17");
-    private static final int BORDER = Color.parseColor("#1E293B");
-    private static final int INK = Color.parseColor("#F1F5F9");
-    private static final int MUTE = Color.parseColor("#94A3B8");
-    private static final int DIM = Color.parseColor("#64748B");
-    private static final int CYAN = Color.parseColor("#22D3EE");
-    private static final int BLUE = Color.parseColor("#3B82F6");
-    private static final int INDIGO = Color.parseColor("#6366F1");
-    private static final int GREEN = Color.parseColor("#10B981");
-    private static final int GREEN_T = Color.parseColor("#6EE7B7");
-    private static final int RED = Color.parseColor("#F43F5E");
-    private static final int RED_T = Color.parseColor("#FDA4AF");
+    // Couleurs : fond presque noir, vert = relié, orange = à faire
+    private static final int BG = Color.parseColor("#0B0E12");
+    private static final int CARD = Color.parseColor("#161C23");
+    private static final int FIELD = BG;
+    private static final int BORDER = Color.parseColor("#252D36");
+    private static final int INK = Color.parseColor("#F2F5F7");
+    private static final int MUTE = Color.parseColor("#A9B4BF");
+    private static final int GREEN = RingView.OK;
+    private static final int GREEN_T = Color.parseColor("#8FF0CB");
+    private static final int GREEN_INK = Color.parseColor("#06281B");
+    private static final int AMBER = RingView.TODO;
 
     private static final String AA_PKG = "com.google.android.projection.gearhead";
     private static final String[] RES_KEYS = {"auto", "480", "720", "1080"};
@@ -69,35 +70,31 @@ public class MainActivity extends Activity {
     private SharedPreferences sp;
 
     private final View[] tabs = new View[3];
-    private final LinearLayout[] navItems = new LinearLayout[3];
-
-    // En-tête
-    private TextView pillDot, pillText;
+    private final NavIcon[] navIcons = new NavIcon[3];
+    private final TextView[] navLabels = new TextView[3];
 
     // Accueil
-    private LinearLayout hotBox, aaBox, carCard, carPill;
-    private TextView hotDot, hotSub, aaDot, aaSub;
-    private View hotIcon, aaIcon;
-    private TextView carAddr, carTitle, carSub, sessionTime, updText;
+    private RingView ring;
     private CarView carView;
+    private final TextView[] linkState = new TextView[3];
+    private TextView homeTitle, homeSub, mainBtn, carAddr, sessionTime, updText;
     private LinearLayout updBanner;
     private Updater updater;
+    private android.animation.ObjectAnimator blink;
+    /** Vrai si le gros bouton doit d'abord ouvrir le partage de connexion. */
+    private boolean tetherFirst = false;
 
     // Notice
-    private TextView noticeUrl, noticeOther;
+    private TextView noticeOther;
 
     // Paramètres
-    private final LinearLayout[] resBtns = new LinearLayout[4];
-    private TextView battState, carName1, carName2, scaleTxt, sessSet, totalSet, codeTxt, histTxt;
-    private final LinearLayout[] drvBtns = new LinearLayout[2];
-    private final LinearLayout[] modeBtns = new LinearLayout[3];
-    private final LinearLayout[] idleBtns = new LinearLayout[4];
     private static final String[] MODE_KEYS = {"auto", "wireless", "server"};
     private static final int[] IDLE_MIN = {0, 5, 10, 15};
-    private TextView addrLabel, vpnState;
+    private final TextView[] resBtns = new TextView[4], drvBtns = new TextView[2], modeBtns = new TextView[3], idleBtns = new TextView[4];
+    private TextView carName, scaleTxt, sessSet, totalSet, totalShort, histTxt, vpnState, permCount;
     private StatsView stats;
-    private android.animation.ObjectAnimator blink;
     private LinearLayout perms;
+    private Typeface titleFont;
 
     private boolean serverUp = false;
 
@@ -109,22 +106,19 @@ public class MainActivity extends Activity {
         sp = getSharedPreferences("pixeb", MODE_PRIVATE);
         if (!sp.getString("res", "720").matches("auto|480|720|1080")) sp.edit().putString("res", "720").apply();
         PixebService.loadSettings(this);
+        try { titleFont = getResources().getFont(R.font.oxanium_bold); } catch (Exception e) { titleFont = Typeface.DEFAULT_BOLD; }
         getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(Color.parseColor("#0D121D"));
+        getWindow().setNavigationBarColor(BG);
 
         LinearLayout root = vcol();
         root.setBackgroundColor(BG);
-        root.addView(header());
-        View line = new View(this);
-        line.setBackgroundColor(BORDER);
-        root.addView(line, new LinearLayout.LayoutParams(-1, 1));
-
         FrameLayout content = new FrameLayout(this);
         tabs[0] = scroll(homeTab());
         tabs[1] = scroll(noticeTab());
         tabs[2] = scroll(settingsTab());
         for (View v : tabs) content.addView(v, new FrameLayout.LayoutParams(-1, -1));
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        line(root);
         root.addView(navBar());
         setContentView(root);
         // Laisse la place à la barre d'état et à la barre de navigation du téléphone.
@@ -285,55 +279,34 @@ public class MainActivity extends Activity {
 
     private View header() {
         LinearLayout row = hrow();
-        row.setPadding(dp(20), dp(14), dp(20), dp(14));
-
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.logo);
         logo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        logo.setBackground(round(CARD, 12, 0, 0));
+        logo.setBackground(round(CARD, 11));
         logo.setClipToOutline(true);
-        row.addView(logo, new LinearLayout.LayoutParams(dp(42), dp(42)));
-
-        LinearLayout titles = vcol();
-        titles.setPadding(dp(12), 0, 0, 0);
-        titles.addView(text("CarXride", 20, INK, true));
-        titles.addView(text("Android Auto sans fil", 12, MUTE, false));
-        row.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
-
-        LinearLayout pill = hrow();
-        pill.setPadding(dp(10), dp(5), dp(12), dp(5));
-        pill.setBackground(round(Color.parseColor("#1E293B"), 20, 1, Color.parseColor("#334155")));
-        pillDot = text("●", 11, RED, false);
-        pillText = text("Hors ligne", 12, Color.parseColor("#CBD5E1"), true);
-        pillText.setPadding(dp(6), 0, 0, 0);
-        pill.addView(pillDot);
-        pill.addView(pillText);
-        row.addView(pill);
+        row.addView(logo, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        TextView name = title("CarXride", 21);
+        name.setPadding(dp(12), 0, dp(12), 0);
+        row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        sessionTime = text("Hors ligne", 14, MUTE, true);
+        row.addView(sessionTime);
         return row;
     }
 
     private View navBar() {
         LinearLayout nav = hrow();
-        nav.setBackgroundColor(Color.parseColor("#0D121D"));
-        nav.setPadding(dp(14), dp(8), dp(14), dp(10));
-        String[] icons = {"⌂", "☰", "⚙"};
         String[] labels = {"Accueil", "Notice", "Paramètres"};
         for (int i = 0; i < 3; i++) {
             final int k = i;
             LinearLayout it = vcol();
             it.setGravity(Gravity.CENTER);
-            it.setPadding(0, dp(6), 0, dp(6));
-            TextView ic = text(icons[i], 20, MUTE, false);
-            ic.setGravity(Gravity.CENTER);
-            TextView lb = text(labels[i], 11, MUTE, true);
-            lb.setGravity(Gravity.CENTER);
-            it.addView(ic);
+            it.addView(navIcons[i] = new NavIcon(this, i), new LinearLayout.LayoutParams(dp(24), dp(24)));
+            TextView lb = navLabels[i] = text(labels[i], 13, MUTE, true);
+            lb.setPadding(0, dp(4), 0, 0);
             it.addView(lb);
+            it.setBackground(press(null, 0));
             it.setOnClickListener(v -> select(k));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            lp.leftMargin = lp.rightMargin = dp(4);
-            nav.addView(it, lp);
-            navItems[i] = it;
+            nav.addView(it, new LinearLayout.LayoutParams(0, dp(72), 1));
         }
         return nav;
     }
@@ -342,9 +315,8 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 3; i++) {
             boolean on = i == k;
             tabs[i].setVisibility(on ? View.VISIBLE : View.GONE);
-            navItems[i].setBackground(on ? round(Color.parseColor("#263B82F6"), 16, 0, 0) : null);
-            for (int c = 0; c < navItems[i].getChildCount(); c++)
-                ((TextView) navItems[i].getChildAt(c)).setTextColor(on ? Color.parseColor("#67E8F9") : MUTE);
+            navIcons[i].setColor(on ? GREEN : MUTE);
+            navLabels[i].setTextColor(on ? GREEN : MUTE);
         }
         if (k == 2) updatePerms();
     }
@@ -353,232 +325,163 @@ public class MainActivity extends Activity {
 
     private View homeTab() {
         LinearLayout col = vcol();
-        col.setPadding(dp(18), dp(16), dp(18), dp(16));
+        col.setPadding(dp(20), dp(16), dp(20), dp(14));
+        col.addView(header());
 
         // Bandeau « mise à jour disponible » (vérifiée au lancement)
         updBanner = hrow();
-        updBanner.setPadding(dp(16), dp(10), dp(10), dp(10));
-        updBanner.setBackground(round(Color.parseColor("#1A06B6D4"), 16, 1, Color.parseColor("#8006B6D4")));
-        updText = text("", 13, INK, true);
+        updBanner.setPadding(dp(16), dp(8), dp(8), dp(8));
+        updBanner.setBackground(round(CARD, 16));
+        updText = text("", 14, INK, true);
         updText.setMaxLines(3);
         updBanner.addView(updText, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView ub = text("Installer", 13, Color.WHITE, true);
-        ub.setPadding(dp(16), dp(9), dp(16), dp(9));
-        ub.setBackground(gradient(12));
-        ub.setOnClickListener(v -> {
+        TextView ub = action("Installer", GREEN, GREEN_INK, v -> {
             if (updater != null) updater.install();
             if (blink != null) { blink.cancel(); blink = null; updBanner.setAlpha(1f); }
             updText.setText("Téléchargement…");
         });
         updBanner.addView(ub);
         updBanner.setVisibility(View.GONE);
-        LinearLayout.LayoutParams ubp = new LinearLayout.LayoutParams(-1, -2);
-        ubp.bottomMargin = dp(12);
-        col.addView(updBanner, ubp);
+        col.addView(updBanner, top(14));
 
-        // Deux tuiles d'état : vert = actif, rouge = arrêté
-        LinearLayout top = hrow();
-        hotBox = vcol(); hotIcon = new TileIcon(this, 0); hotDot = new TextView(this); hotSub = new TextView(this);
-        fillTile(hotBox, hotIcon, hotDot, "Partage de connexion", hotSub, Color.parseColor("#3B82F6"), Color.parseColor("#0E3A6B"));
-        hotBox.setOnClickListener(v -> openTether());
-        aaBox = vcol(); aaIcon = new TileIcon(this, 1); aaDot = new TextView(this); aaSub = new TextView(this);
-        fillTile(aaBox, aaIcon, aaDot, "Android Auto", aaSub, Color.parseColor("#8B5CF6"), Color.parseColor("#3B1D7A"));
-        aaBox.setOnClickListener(v -> openAndroidAuto());
-        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, -2, 1);
-        l1.rightMargin = dp(6);
-        LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(0, -2, 1);
-        l2.leftMargin = dp(6);
-        top.addView(hotBox, l1);
-        top.addView(aaBox, l2);
-        col.addView(top);
-
-        // Grande tuile : la voiture, l'adresse, le bouton et le temps de la session
-        carCard = vcol();
-        carCard.setGravity(Gravity.CENTER_HORIZONTAL);
-        carCard.setPadding(dp(18), dp(20), dp(18), dp(18));
-        carCard.setOnClickListener(v -> toggleService());
-
+        // Anneau : un arc par liaison, la voiture au centre
         carView = new CarView(this);
-        carCard.addView(carView, new LinearLayout.LayoutParams(-1, 0, 1));
+        ring = new RingView(this, carView);
+        ring.setContentDescription("État des trois liaisons");
+        ring.setOnClickListener(v -> toggleService());
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, 0, 1);
+        rp.topMargin = dp(18);
+        col.addView(ring, rp);
 
-        TextView al = addrLabel = text("ADRESSE DANS LE NAVIGATEUR", 10, DIM, true);
-        al.setGravity(Gravity.CENTER);
-        al.setLetterSpacing(0.08f);
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, -2);
-        alp.topMargin = dp(14);
-        carCard.addView(al, alp);
-        carAddr = text("", 19, Color.parseColor("#67E8F9"), true);
-        carAddr.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        carAddr.setMaxLines(2);
-        carAddr.setAutoSizeTextTypeUniformWithConfiguration(9, 17, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
-        carAddr.setGravity(Gravity.CENTER);
-        carAddr.setPadding(0, dp(4), 0, dp(16));
-        carCard.addView(carAddr, new LinearLayout.LayoutParams(-1, -2));
+        homeTitle = title("", 30);
+        homeTitle.setGravity(Gravity.CENTER);
+        col.addView(homeTitle, top(16));
+        homeSub = text("", 15, MUTE, false);
+        homeSub.setGravity(Gravity.CENTER);
+        homeSub.setMaxLines(3);
+        col.addView(homeSub, top(4));
 
-        carPill = hrow();
-        carPill.setGravity(Gravity.CENTER);
-        carTitle = text("", 17, INK, true);
-        carTitle.setGravity(Gravity.CENTER);
-        carPill.addView(carTitle);
-        carCard.addView(carPill, new LinearLayout.LayoutParams(-1, dp(64)));
-        carSub = text("", 12, MUTE, false);
-        carSub.setGravity(Gravity.CENTER);
-        carSub.setPadding(0, dp(10), 0, 0);
-        carCard.addView(carSub, new LinearLayout.LayoutParams(-1, -2));
+        // Les trois liaisons en toutes lettres
+        LinearLayout three = hrow();
+        String[] names = {"Partage", "Android Auto", "Voiture"};
+        for (int i = 0; i < 3; i++) {
+            LinearLayout b = vcol();
+            b.setGravity(Gravity.CENTER);
+            b.setMinimumHeight(dp(64));
+            b.setPadding(dp(4), dp(8), dp(4), dp(8));
+            b.setBackground(press(round(CARD, 16), 16));
+            TextView n = text(names[i], 14, INK, true);
+            n.setGravity(Gravity.CENTER);
+            b.addView(n);
+            linkState[i] = text("", 13, MUTE, false);
+            linkState[i].setGravity(Gravity.CENTER);
+            b.addView(linkState[i]);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
+            if (i > 0) lp.leftMargin = dp(8);
+            three.addView(b, lp);
+            final int k = i;
+            b.setOnClickListener(v -> { if (k == 0) openTether(); else if (k == 1) openAndroidAuto(); else select(1); });
+        }
+        col.addView(three, top(20));
 
-        sessionTime = text("", 13, Color.parseColor("#CBD5E1"), true);
-        sessionTime.setGravity(Gravity.CENTER);
-        sessionTime.setPadding(dp(14), dp(7), dp(14), dp(7));
-        sessionTime.setBackground(round(FIELD, 20, 1, BORDER));
-        LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(-2, -2);
-        stp.topMargin = dp(12);
-        carCard.addView(sessionTime, stp);
+        mainBtn = title("", 20);
+        mainBtn.setGravity(Gravity.CENTER);
+        mainBtn.setOnClickListener(v -> {
+            if (tetherFirst) openTether(); else toggleService();
+        });
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(-1, dp(64));
+        mp.topMargin = dp(14);
+        col.addView(mainBtn, mp);
 
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, 0, 1);
-        cp.topMargin = dp(12);
-        col.addView(carCard, cp);
+        LinearLayout ad = hrow();
+        LinearLayout at = vcol();
+        at.addView(text("Adresse à ouvrir dans la voiture", 12, MUTE, false));
+        carAddr = addressText();
+        at.addView(carAddr, new LinearLayout.LayoutParams(-1, dp(22)));
+        ad.addView(at, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView cp = action("Copier", CARD, GREEN_T, v -> copy(PixebService.webUrl(this)));
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-2, dp(44));
+        cl.leftMargin = dp(10);
+        ad.addView(cp, cl);
+        col.addView(ad, top(14));
         return col;
     }
 
-    /** Tuile du haut : grande icône blanche, titre, état et bouton flèche rond, sur un fond dégradé. */
-    private void fillTile(LinearLayout box, View icon, TextView dot, String title, TextView sub, int accent, int deep) {
-        box.setPadding(dp(16), dp(16), dp(14), dp(14));
-        box.setTag(new int[]{accent, deep});
-        box.addView(icon, new LinearLayout.LayoutParams(dp(54), dp(54)));
-        TextView t = text(title, 16, Color.WHITE, true);
-        t.setPadding(0, dp(14), 0, 0);
-        box.addView(t);
-        LinearLayout r = hrow();
-        dot.setText("●");
-        dot.setTextSize(11);
-        dot.setPadding(0, 0, dp(6), 0);
-        r.addView(dot);
-        sub.setTextSize(12);
-        sub.setMaxLines(2);
-        r.addView(sub, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView arrow = text("›", 24, Color.WHITE, true);
-        arrow.setGravity(Gravity.CENTER);
-        arrow.setIncludeFontPadding(false);
-        arrow.setBackground(round(accent, 17, 0, 0));
-        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(34), dp(34));
-        ap.leftMargin = dp(6);
-        r.addView(arrow, ap);
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
-        rp.topMargin = dp(4);
-        box.addView(r, rp);
-    }
-
-    /** Vert = actif, rouge = arrêté (contour et état) ; le fond reste aux couleurs de la tuile. */
-    private void paintTile(LinearLayout box, View icon, TextView dot, TextView sub, boolean on, String onText, String offText) {
-        int[] col = (int[]) box.getTag();
-        int c = on ? GREEN : RED;
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{alpha(col[1], 0xFF), Color.parseColor("#0B1020")});
-        g.setCornerRadius(dp(24));
-        g.setStroke(dp(2), alpha(c, 0x99));
-        box.setBackground(g);
-        dot.setTextColor(c);
-        sub.setText(on ? onText : offText);
-        sub.setTextColor(on ? GREEN_T : RED_T);
+    /** Adresse sur une ligne : la taille du texte s'adapte à la place. */
+    private TextView addressText() {
+        TextView t = text(PixebService.webUrl(this).substring(8), 14, INK, true);
+        t.setMaxLines(1);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setAutoSizeTextTypeUniformWithConfiguration(9, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        return t;
     }
 
     // ================================================================== onglet Notice
 
     private View noticeTab() {
         LinearLayout col = vcol();
-        col.setPadding(dp(18), dp(18), dp(18), dp(24));
+        col.setPadding(dp(20), dp(16), dp(20), dp(24));
+        col.addView(title("Notice", 30));
+        col.addView(text("Android Auto dans ta voiture, en cinq étapes.", 15, MUTE, false), top(4));
 
-        LinearLayout intro = vcol();
-        intro.setPadding(dp(16), dp(16), dp(16), dp(16));
-        intro.setBackground(round(Color.parseColor("#131B2E"), 22, 1, Color.parseColor("#403B82F6")));
-        intro.addView(text("Guide de mise en marche", 17, Color.WHITE, true));
-        TextView it = text("Android Auto sur l'écran de ta voiture, en quelques étapes.", 12, MUTE, false);
-        it.setPadding(0, dp(4), 0, 0);
-        intro.addView(it);
-        col.addView(intro);
-
-        step(col, 1, "Android Auto : rien à faire en général",
-                "CarXride démarre Android Auto en mode sans fil, comme une voiture compatible. "
-                        + "La première fois, accepte la demande d'Android Auto sur le téléphone.");
-        step(col, 2, "En secours : le serveur de l'unité principale",
-                "Si le mode sans fil ne marche pas sur ton téléphone : dans les réglages d'Android Auto, touche 10 fois « Version » "
-                        + "(mode développeur), puis menu ⋮ → « Démarrer le serveur de l'unité principale ». "
-                        + "À refaire après chaque redémarrage du téléphone.");
-        step(col, 3, "Activer le partage de connexion",
-                "Allume le point d'accès Wi-Fi du téléphone : le bouton de l'accueil passe au vert. "
-                        + "Si CarXride est lancé et que le partage est éteint, une notification te le propose.");
-        step(col, 4, "Connecter la voiture au Wi-Fi du téléphone",
-                "Sur l'écran de la voiture, connecte-toi au réseau Wi-Fi du téléphone. Elle s'y reconnectera ensuite toute seule.\n"
-                        + "Important : dans les réglages Wi-Fi de la voiture, choisis ce réseau et coche l'option pour rester "
-                        + "connecté en roulant (D). Sinon, le Wi-Fi se coupe dès que tu passes en D.\n"
-                        + "Coupe AdGuard (ou tout autre VPN) pendant le trajet : CarXride utilise un VPN local pour que la voiture "
-                        + "joigne le téléphone, et Android n'en accepte qu'un à la fois.");
-        LinearLayout s5 = step(col, 5, "Lancer CarXride et ouvrir le navigateur de la voiture",
-                "Touche la grande tuile de l'accueil (ou laisse le Bluetooth la lancer tout seul), puis ouvre cette adresse "
-                        + "dans le navigateur de la voiture et mets-la en favori (celle-ci, pas l'adresse en 10-… qui s'affiche ensuite). La première fois, touche « Continuer » sur le téléphone.");
+        step(col, 1, "Allume le partage de connexion", "L'arc du partage passe au vert sur l'accueil.");
+        LinearLayout s2 = step(col, 2, "Connecte la voiture à ce Wi-Fi",
+                "Dans les réglages Wi-Fi de la voiture, choisis le réseau du téléphone.");
+        TextView warn = text("Coche l'option pour rester connecté en roulant (D), sinon le Wi-Fi se coupe dès que tu passes en D.",
+                14, Color.parseColor("#FFD9A3"), false);
+        warn.setLineSpacing(0, 1.15f);
+        warn.setPadding(dp(14), dp(12), dp(14), dp(12));
+        warn.setBackground(round(Color.parseColor("#2A2113"), 16));
+        s2.addView(warn, top(10));
+        step(col, 3, "Coupe AdGuard et tout autre VPN",
+                "CarXride utilise un VPN local, et Android n'en accepte qu'un à la fois.");
+        step(col, 4, "Démarre CarXride",
+                "Android Auto se lance tout seul. La première fois, accepte sa demande sur le téléphone.");
+        LinearLayout s5 = step(col, 5, "Ouvre l'adresse dans la voiture",
+                "Dans le navigateur de la voiture, puis mets-la en favori (celle-ci, pas celle qui s'affiche ensuite).");
         LinearLayout box = hrow();
-        box.setPadding(dp(12), dp(8), dp(8), dp(8));
-        box.setBackground(round(FIELD, 12, 1, BORDER));
-        noticeUrl = text("", 13, Color.parseColor("#67E8F9"), true);
-        noticeUrl.setTypeface(Typeface.MONOSPACE);
-        box.addView(noticeUrl, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView copy = text("Copier", 12, Color.parseColor("#93C5FD"), true);
-        copy.setPadding(dp(10), dp(6), dp(10), dp(6));
-        copy.setBackground(round(Color.parseColor("#333B82F6"), 10, 0, 0));
-        copy.setOnClickListener(v -> copy(noticeUrl.getText().toString()));
-        box.addView(copy);
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
-        bp.topMargin = dp(10);
-        s5.addView(box, bp);
-        noticeOther = text("", 11, DIM, false);
-        noticeOther.setPadding(0, dp(6), 0, 0);
-        s5.addView(noticeOther);
+        box.setPadding(dp(14), dp(4), dp(4), dp(4));
+        box.setBackground(round(CARD, 16));
+        box.addView(addressText(), new LinearLayout.LayoutParams(0, dp(24), 1));
+        box.addView(action("Copier", CARD, GREEN_T, v -> copy(PixebService.webUrl(this))));
+        s5.addView(box, top(12));
+        noticeOther = text("", 12, MUTE, false);
+        s5.addView(noticeOther, top(6));
 
-        LinearLayout tip = vcol();
-        tip.setPadding(dp(16), dp(14), dp(16), dp(14));
-        tip.setBackground(round(CARD, 20, 1, BORDER));
-        tip.addView(text("Bon à savoir", 14, Color.WHITE, true));
-        TextView tt = text("• Le son passe par le Bluetooth de la voiture. Dans Waze, active « Volume Media ».\n"
-                + "• Pour Gemini et l'Assistant, autorise le micro et « Affichage par-dessus les apps » (Paramètres).\n"
-                + "• Si l'image ne s'affiche pas, ouvre le Log (Paramètres) et envoie-le.", 12, MUTE, false);
-        tt.setLineSpacing(0, 1.3f);
-        tt.setPadding(0, dp(6), 0, 0);
-        tip.addView(tt);
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, -2);
-        tp.topMargin = dp(12);
-        col.addView(tip, tp);
-
-        TextView back = text("Retourner à l'écran de connexion  ›", 14, Color.WHITE, true);
-        back.setGravity(Gravity.CENTER);
-        back.setPadding(0, dp(15), 0, dp(15));
-        back.setBackground(gradient(16));
-        back.setOnClickListener(v -> select(0));
-        LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(-1, -2);
-        kp.topMargin = dp(16);
-        col.addView(back, kp);
+        LinearLayout tip = card(col, "Si ça ne marche pas", true);
+        help(tip, "Android Auto ne démarre pas", "Dans ses réglages, touche 10 fois « Version » (mode développeur), puis menu ⋮ et "
+                + "« Démarrer le serveur de l'unité principale ». À refaire après chaque redémarrage du téléphone.");
+        help(tip, "Pas d'image dans la voiture", "Lance le diagnostic complet dans Paramètres.");
+        help(tip, "Pas de son", "Le son passe par le Bluetooth de la voiture. Dans Waze, active « Volume Media ».");
+        help(tip, "Gemini ou l'Assistant n'entend rien",
+                "Autorise le micro et « Affichage par-dessus les apps » dans Paramètres, Autorisations.");
         return col;
+    }
+
+    private void help(LinearLayout c, String t, String d) {
+        c.addView(text(t, 15, INK, true), top(12));
+        TextView b = text(d, 14, MUTE, false);
+        b.setLineSpacing(0, 1.15f);
+        c.addView(b, top(2));
     }
 
     private LinearLayout step(LinearLayout col, int n, String title, String body) {
         LinearLayout row = hrow();
         row.setGravity(Gravity.TOP);
-        row.setPadding(dp(14), dp(14), dp(14), dp(14));
-        row.setBackground(round(CARD, 20, 1, BORDER));
-        TextView num = text(String.valueOf(n), 12, Color.WHITE, true);
+        TextView num = title(String.valueOf(n), 18);
         num.setGravity(Gravity.CENTER);
-        num.setBackground(gradient(10));
-        row.addView(num, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        GradientDrawable g = round(BG, 22);
+        g.setStroke(dp(3), GREEN);
+        num.setBackground(g);
+        row.addView(num, new LinearLayout.LayoutParams(dp(44), dp(44)));
         LinearLayout c = vcol();
         c.setPadding(dp(14), 0, 0, 0);
-        c.addView(text(title, 14, Color.WHITE, true));
-        TextView b = text(body, 12, MUTE, false);
-        b.setLineSpacing(0, 1.3f);
-        b.setPadding(0, dp(4), 0, 0);
-        c.addView(b);
+        c.addView(text(title, 17, INK, true));
+        TextView b = text(body, 15, MUTE, false);
+        b.setLineSpacing(0, 1.15f);
+        c.addView(b, top(4));
         row.addView(c, new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(12);
-        col.addView(row, lp);
+        col.addView(row, top(24));
         return c;
     }
 
@@ -586,19 +489,102 @@ public class MainActivity extends Activity {
 
     private View settingsTab() {
         LinearLayout col = vcol();
-        col.setPadding(dp(18), dp(18), dp(18), dp(24));
-
-        // 0. Version (en haut)
-        LinearLayout ver = card(col);
+        col.setPadding(dp(20), dp(16), dp(20), dp(24));
         String vn = "1.00";
         try { vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
-        LinearLayout vr = hrow();
-        vr.addView(text("CarXride", 17, Color.WHITE, true), new LinearLayout.LayoutParams(0, -2, 1));
-        TextView vt = text("v" + vn, 14, CYAN, true);
-        vt.setPadding(dp(10), dp(3), dp(10), dp(3));
-        vt.setBackground(round(Color.parseColor("#1A06B6D4"), 8, 1, Color.parseColor("#3306B6D4")));
-        vr.addView(vt);
-        ver.addView(vr);
+        col.addView(title("Paramètres", 30));
+        col.addView(text("Version " + vn, 15, MUTE, false), top(4));
+
+        TextView test = title("Tester ma configuration", 18);
+        test.setTextColor(GREEN_INK);
+        test.setGravity(Gravity.CENTER);
+        test.setBackground(press(round(GREEN, 20), 20));
+        test.setOnClickListener(v -> checkSetup());
+        LinearLayout.LayoutParams tsp = new LinearLayout.LayoutParams(-1, dp(60));
+        tsp.topMargin = dp(20);
+        col.addView(test, tsp);
+
+        // --- Image
+        LinearLayout im = card(col, "Image", false);
+        segment(im, "Résolution", RES_LABELS, resBtns, k -> setRes(RES_KEYS[k]));
+        LinearLayout sz = block(im);
+        LinearLayout sr = hrow();
+        sr.addView(text("Taille de l'interface", 16, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        scaleTxt = text(AaLink.scale + " %", 16, GREEN, true);
+        sr.addView(scaleTxt);
+        sz.addView(sr);
+        SeekBar bar = new SeekBar(this);
+        bar.setContentDescription("Taille de l'interface, 120 % conseillé");
+        bar.setMax(8); // de 80 à 160 %, par pas de 10
+        bar.setProgress(Math.max(0, Math.min(8, Math.round((AaLink.scale - 80) / 10f))));
+        bar.setProgressTintList(ColorStateList.valueOf(GREEN));
+        bar.setThumbTintList(ColorStateList.valueOf(GREEN));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(MUTE));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int v, boolean user) { if (user) showScale(80 + v * 10); }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) { }
+        });
+        sz.addView(bar, new LinearLayout.LayoutParams(-1, dp(44)));
+        segment(im, "Volant", new String[]{"Gauche", "Droite"}, drvBtns, this::setDriver);
+
+        // --- Démarrage et arrêt
+        LinearLayout st = card(col, "Démarrage et arrêt", false);
+        carName = text("", 14, MUTE, false);
+        row(st, "Véhicule Bluetooth", carName, v -> chooseCar());
+        switchRow(st, "Démarrer avec le Bluetooth", "Dès que le téléphone se connecte à la voiture", "auto_start", true);
+        switchRow(st, "Arrêter avec le Bluetooth", "Quand le téléphone quitte la voiture", "auto_stop", true);
+        switchRow(st, "Attendre aussi la perte du Wi-Fi", "Évite les arrêts sur micro-coupure", "stop_both", true);
+        segment(st, "Arrêt si la voiture n'affiche rien", new String[]{"Jamais", "5 min", "10 min", "15 min"}, idleBtns,
+                k -> setIdle(IDLE_MIN[k]));
+        updateCarNames();
+        paintIdle();
+
+        // --- Connexion
+        LinearLayout cx = card(col, "Connexion", false);
+        segment(cx, "Android Auto", new String[]{"Auto", "Sans fil", "Serveur"}, modeBtns, k -> setMode(MODE_KEYS[k]));
+        paintMode();
+        vpnState = switchRow(cx, "Adresse fixe pour la voiture", "VPN local, à laisser activé", "vpn", true);
+
+        // --- Confort
+        LinearLayout cf = card(col, "Confort", false);
+        switchRow(cf, "Son dans la voiture", "Par le navigateur, après un premier appui sur l'écran", "audio_car", true);
+        switchRow(cf, "Indicateur de qualité", "Images par seconde et retard à l'écran", "quality", false);
+        switchRow(cf, "Retour haptique", "Vibre à la connexion et à la déconnexion", "haptic", true);
+
+        // --- Suivi et aide (un appui déplie le détail)
+        LinearLayout sv = card(col, "Suivi et aide", false);
+        LinearLayout tr = fold(sv, "Temps et trajets", totalShort = text("", 14, MUTE, false));
+        sessSet = text("", 14, INK, false);
+        tr.addView(sessSet);
+        totalSet = text("", 14, INK, false);
+        tr.addView(totalSet, top(6));
+        stats = new StatsView(this);
+        LinearLayout.LayoutParams svp = new LinearLayout.LayoutParams(-1, dp(120));
+        svp.topMargin = dp(14);
+        tr.addView(stats, svp);
+        histTxt = text("", 14, INK, false);
+        histTxt.setLineSpacing(0, 1.3f);
+        tr.addView(histTxt, top(12));
+
+        perms = fold(sv, "Autorisations", permCount = text("", 14, MUTE, false));
+        row(sv, "Diagnostic complet", text("Autotest", 14, MUTE, false), v -> showDiag());
+        row(sv, "Journal", text("", 14, MUTE, false), v -> showLog());
+
+        LinearLayout bk = fold(sv, "Sauvegarde des réglages", text("", 14, MUTE, false));
+        bk.addView(text("Pour retrouver tes réglages après un changement de téléphone.", 14, MUTE, false));
+        LinearLayout br = hrow();
+        br.addView(action("Exporter", FIELD, GREEN_T, v -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
+                .putExtra(Intent.EXTRA_TITLE, "CarXride-reglages.json"), 20)));
+        LinearLayout.LayoutParams ipp = new LinearLayout.LayoutParams(-2, dp(44));
+        ipp.leftMargin = dp(10);
+        br.addView(action("Importer", FIELD, GREEN_T, v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 21)), ipp);
+        bk.addView(br, top(12));
+
+        // --- Mise à jour
+        LinearLayout ver = card(col, "Mise à jour", true);
         updater = Updater.attach(this, ver, "v" + vn);
         updater.setListener((v, notes) -> {
             updText.setText("Mise à jour disponible : " + v + (notes.isEmpty() ? "" : "\n" + notes));
@@ -611,297 +597,81 @@ public class MainActivity extends Activity {
                 blink.start();
             }
         });
-
-        TextView test = text("✓  Tester ma configuration", 14, Color.WHITE, true);
-        test.setGravity(Gravity.CENTER);
-        test.setPadding(0, dp(14), 0, dp(14));
-        test.setBackground(gradient(16));
-        test.setOnClickListener(v -> checkSetup());
-        LinearLayout.LayoutParams tsp = new LinearLayout.LayoutParams(-1, -2);
-        tsp.topMargin = dp(14);
-        col.addView(test, tsp);
-
-        // 0b. Connexion à Android Auto
-        LinearLayout cx = card(col);
-        cx.addView(section("Connexion à Android Auto"));
-        LinearLayout cseg = hrow();
-        String[][] ml = {{"✦", "Auto"}, {"📶", "Sans fil"}, {"⚙", "Serveur"}};
-        for (int i = 0; i < 3; i++) {
-            final int k = i;
-            LinearLayout o = option(ml[i][0], ml[i][1], null, v -> setMode(MODE_KEYS[k]));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            if (i > 0) lp.leftMargin = dp(8);
-            cseg.addView(o, lp);
-            modeBtns[i] = o;
-        }
-        LinearLayout.LayoutParams csp = new LinearLayout.LayoutParams(-1, -2);
-        csp.topMargin = dp(10);
-        cx.addView(cseg, csp);
-        TextView ch = text("Auto : sans fil d'abord (pas de mode développeur), puis le serveur de l'unité principale en secours.", 11, DIM, false);
-        ch.setPadding(0, dp(8), 0, 0);
-        cx.addView(ch);
-        paintMode();
-
-        // 1. Résolution vidéo
-        LinearLayout res = card(col);
-        res.addView(section("Résolution vidéo"));
-        LinearLayout seg = hrow();
-        String[] bars = {"⟳", "▂", "▂▄", "▂▄▆"};
-        for (int i = 0; i < 4; i++) {
-            final int k = i;
-            LinearLayout o = option(bars[i], RES_LABELS[i], null, v -> setRes(RES_KEYS[k]));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            if (i > 0) lp.leftMargin = dp(6);
-            seg.addView(o, lp);
-            resBtns[i] = o;
-        }
-        LinearLayout.LayoutParams sgp = new LinearLayout.LayoutParams(-1, -2);
-        sgp.topMargin = dp(10);
-        res.addView(seg, sgp);
-        TextView rh = text("Auto : démarre en Moyenne et baisse tout seul si le Wi-Fi ne suit pas. Haute : plus net, demande un bon Wi-Fi.", 11, DIM, false);
-        rh.setPadding(0, dp(8), 0, 0);
-        res.addView(rh);
-
-        // 1b. Taille de l'interface
-        LinearLayout sz = card(col);
-        sz.addView(section("Taille de l'interface"));
-        LinearLayout step = hrow();
-        step.setGravity(Gravity.CENTER);
-        step.setPadding(dp(6), dp(6), dp(6), dp(6));
-        step.setBackground(round(FIELD, 30, 1, BORDER));
-        scaleTxt = text(AaLink.scale + " %", 22, Color.WHITE, true);
-        scaleTxt.setGravity(Gravity.CENTER);
-        step.addView(roundBtn("−", v -> stepScale(-10)));
-        step.addView(scaleTxt, new LinearLayout.LayoutParams(dp(120), -2));
-        step.addView(roundBtn("+", v -> stepScale(10)));
-        LinearLayout.LayoutParams stl = new LinearLayout.LayoutParams(-2, -2);
-        stl.gravity = Gravity.CENTER_HORIZONTAL;
-        stl.topMargin = dp(12);
-        sz.addView(step, stl);
-        TextView sh = text("Taille des éléments d'Android Auto • conseillé : 120 %", 11, DIM, false);
-        sh.setGravity(Gravity.CENTER);
-        sh.setPadding(0, dp(10), 0, 0);
-        sz.addView(sh, new LinearLayout.LayoutParams(-1, -2));
-
-        // 1c. Position du volant
-        LinearLayout dv = card(col);
-        dv.addView(section("Position du volant"));
-        LinearLayout dseg = hrow();
-        String[][] dl = {{"◧", "Gauche", null}, {"◨", "Droite", null}};
-        for (int i = 0; i < 2; i++) {
-            final int k = i;
-            LinearLayout o = option(dl[i][0], dl[i][1], dl[i][2], v -> setDriver(k));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            if (i > 0) lp.leftMargin = dp(8);
-            dseg.addView(o, lp);
-            drvBtns[i] = o;
-        }
-        LinearLayout.LayoutParams dsp = new LinearLayout.LayoutParams(-1, -2);
-        dsp.topMargin = dp(10);
-        dv.addView(dseg, dsp);
-
-        // 1d. Options d'affichage
-        LinearLayout op = card(col);
-        op.addView(section("Options"));
-        LinearLayout o1 = vcol();
-        o1.setPadding(0, dp(10), 0, dp(10));
-        op.addView(o1);
-        switchRow(o1, "Indicateur de qualité",
-                "Affiche dans la voiture les images par seconde et le retard, avec une pastille verte, orange ou rouge", "quality", false);
-        View osep = new View(this);
-        osep.setBackgroundColor(BORDER);
-        op.addView(osep, new LinearLayout.LayoutParams(-1, 1));
-        LinearLayout o2 = vcol();
-        o2.setPadding(0, dp(10), 0, 0);
-        op.addView(o2);
-        switchRow(o2, "Retour haptique",
-                "Petite vibration quand la voiture se connecte ou se déconnecte", "haptic");
-        View osep2 = new View(this);
-        osep2.setBackgroundColor(BORDER);
-        LinearLayout.LayoutParams os2 = new LinearLayout.LayoutParams(-1, 1);
-        os2.topMargin = dp(10);
-        op.addView(osep2, os2);
-        LinearLayout o3 = vcol();
-        o3.setPadding(0, dp(10), 0, 0);
-        op.addView(o3);
-        switchRow(o3, "Son dans la voiture",
-                "Les sons d'Android Auto passent par les haut-parleurs de la voiture (navigateur), après un premier toucher sur l'écran", "audio_car");
-
-        // 2. Optimisation batterie
-        LinearLayout bat = card(col);
-        LinearLayout br = hrow();
-        LinearLayout bl = vcol();
-        bl.addView(text("Optimisation batterie", 14, Color.WHITE, true));
-        battState = text("", 11, MUTE, false);
-        bl.addView(battState);
-        br.addView(bl, new LinearLayout.LayoutParams(0, -2, 1));
-        br.addView(smallAction("Régler", v -> askBattery()));
-        bat.addView(br);
-
-        // 3. Démarrage à la connexion Bluetooth
-        LinearLayout st = card(col);
-        switchRow(st, "Démarrage à la connexion Bluetooth",
-                "Lancer CarXride quand le téléphone se connecte à la voiture", "auto_start");
-        carName1 = text("", 12, Color.parseColor("#CBD5E1"), false);
-        carName1.setPadding(dp(12), dp(10), dp(12), dp(10));
-        carName1.setBackground(round(FIELD, 12, 1, BORDER));
-        carName1.setOnClickListener(v -> chooseCar());
-        LinearLayout.LayoutParams cnp = new LinearLayout.LayoutParams(-1, -2);
-        cnp.topMargin = dp(10);
-        st.addView(carName1, cnp);
-
-        // 4. Arrêt à la déconnexion Bluetooth (même véhicule)
-        LinearLayout sto = card(col);
-        switchRow(sto, "Arrêt à la déconnexion Bluetooth",
-                "Désactivé : CarXride reste actif quand le Bluetooth coupe", "auto_stop");
-        carName2 = text("", 11, MUTE, false);
-        carName2.setPadding(0, dp(8), 0, dp(10));
-        sto.addView(carName2);
-        View sl = new View(this);
-        sl.setBackgroundColor(BORDER);
-        sto.addView(sl, new LinearLayout.LayoutParams(-1, 1));
-        LinearLayout both = vcol();
-        both.setPadding(0, dp(10), 0, 0);
-        sto.addView(both);
-        switchRow(both, "Bluetooth et Wi-Fi perdus",
-                "N'arrêter que si le Bluetooth ET le Wi-Fi de la voiture sont perdus (évite les micro-coupures)", "stop_both");
-        updateCarNames();
-
-        // 4a. Arrêt sans page de la voiture
-        LinearLayout ic = card(col);
-        ic.addView(section("Arrêt si la voiture n'affiche rien"));
-        LinearLayout iseg = hrow();
-        String[] il = {"Jamais", "5 min", "10 min", "15 min"};
-        for (int i = 0; i < 4; i++) {
-            final int k = i;
-            LinearLayout o = option("", il[i], null, v -> setIdle(IDLE_MIN[k]));
-            o.getChildAt(0).setVisibility(View.GONE);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            if (i > 0) lp.leftMargin = dp(6);
-            iseg.addView(o, lp);
-            idleBtns[i] = o;
-        }
-        LinearLayout.LayoutParams isp = new LinearLayout.LayoutParams(-1, -2);
-        isp.topMargin = dp(10);
-        ic.addView(iseg, isp);
-        TextView ih = text("CarXride s'arrête si la page n'est pas ouverte dans la voiture pendant ce temps.", 11, DIM, false);
-        ih.setPadding(0, dp(8), 0, 0);
-        ic.addView(ih);
-        paintIdle();
-
-        // 4b. VPN
-        LinearLayout vp = card(col);
-        LinearLayout vt2 = hrow();
-        vt2.addView(section("Accès de la voiture (VPN)"));
-        vp.addView(vt2);
-        vpnState = text("", 12, MUTE, false);
-        vpnState.setPadding(0, dp(6), 0, 0);
-        vp.addView(vpnState);
-        LinearLayout vin = vcol();
-        vin.setPadding(0, dp(10), 0, 0);
-        vp.addView(vin);
-        TextView vex = text("La voiture refuse les adresses privées du partage de connexion. CarXride donne donc au "
-                + "téléphone une adresse publique fixe (" + PixebVpn.VIP + ") par un VPN local : rien ne sort sur internet. "
-                + "Un seul VPN à la fois : coupe AdGuard pendant le trajet.", 11, DIM, false);
-        vex.setPadding(0, dp(6), 0, 0);
-        vin.addView(vex);
-        switchRow(vin, "Adresse fixe pour la voiture", "VPN local démarré avec CarXride", "vpn", true);
-
-        // 4c. Temps de connexion
-        LinearLayout tc = card(col);
-        tc.addView(section("Temps de connexion"));
-        sessSet = text("", 13, INK, false);
-        sessSet.setPadding(0, dp(10), 0, 0);
-        tc.addView(sessSet);
-        totalSet = text("", 13, INK, false);
-        totalSet.setPadding(0, dp(6), 0, dp(10));
-        tc.addView(totalSet);
-        // Le temps total ne se remet plus à zéro : il est affiché à la voiture à chaque connexion
-
-        codeTxt = text("", 13, INK, false); // code d'accès retiré : le mot de passe du partage de connexion suffit
-
-        // 4e. Historique des trajets
-        LinearLayout hi = card(col);
-        hi.addView(section("Historique des trajets"));
-        histTxt = text("", 13, INK, false);
-        histTxt.setLineSpacing(0, 1.35f);
-        histTxt.setPadding(0, dp(10), 0, 0);
-        stats = new StatsView(this);
-        LinearLayout.LayoutParams svp = new LinearLayout.LayoutParams(-1, dp(120));
-        svp.topMargin = dp(12);
-        hi.addView(stats, svp);
-        hi.addView(histTxt);
-
-        // 4f. Sauvegarde des réglages
-        LinearLayout bk = card(col);
-        bk.addView(section("Sauvegarde des réglages"));
-        TextView bt = text("Pour retrouver tes réglages après un changement de téléphone.", 12, MUTE, false);
-        bt.setPadding(0, dp(6), 0, dp(10));
-        bk.addView(bt);
-        LinearLayout br2 = hrow();
-        br2.addView(smallAction("Exporter", v -> startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
-                .putExtra(Intent.EXTRA_TITLE, "CarXride-reglages.json"), 20)));
-        TextView imp = smallAction("Importer", v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 21));
-        LinearLayout.LayoutParams ipp = new LinearLayout.LayoutParams(-2, -2);
-        ipp.leftMargin = dp(10);
-        br2.addView(imp, ipp);
-        bk.addView(br2);
-
-        // 5. Autorisations
-        LinearLayout pc = card(col);
-        pc.addView(section("Autorisations"));
-        perms = vcol();
-        pc.addView(perms);
-
-        // 6. Log
-        TextView log = text("Journal de diagnostic (Log)", 14, Color.parseColor("#E2E8F0"), true);
-        log.setGravity(Gravity.CENTER);
-        log.setPadding(0, dp(15), 0, dp(15));
-        log.setBackground(round(CARD, 16, 1, BORDER));
-        log.setOnClickListener(v -> showLog());
-        LinearLayout.LayoutParams lgp = new LinearLayout.LayoutParams(-1, -2);
-        lgp.topMargin = dp(14);
-        col.addView(log, lgp);
-
-        // 7. Diagnostic complet : autotest du chemin suivi par la voiture
-        TextView dg = text("Diagnostic complet (autotest)", 14, Color.parseColor("#E2E8F0"), true);
-        dg.setGravity(Gravity.CENTER);
-        dg.setPadding(0, dp(15), 0, dp(15));
-        dg.setBackground(round(CARD, 16, 1, BORDER));
-        dg.setOnClickListener(v -> showDiag());
-        LinearLayout.LayoutParams dgp = new LinearLayout.LayoutParams(-1, -2);
-        dgp.topMargin = dp(10);
-        col.addView(dg, dgp);
         return col;
     }
 
-    private LinearLayout card(LinearLayout col) {
+    // ------------------------------------------------------------------ briques des écrans
+
+    /** Groupe : titre, puis carte arrondie. « padded » ajoute une marge en haut et en bas. */
+    private LinearLayout card(LinearLayout col, String name, boolean padded) {
+        col.addView(title(name, 19), top(26));
         LinearLayout c = vcol();
-        c.setPadding(dp(16), dp(16), dp(16), dp(16));
-        c.setBackground(round(CARD, 22, 1, BORDER));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        if (col.getChildCount() > 0) lp.topMargin = dp(14);
-        col.addView(c, lp);
+        c.setPadding(dp(16), dp(padded ? 4 : 2), dp(16), dp(padded ? 16 : 2));
+        c.setBackground(round(CARD, 20));
+        col.addView(c, top(10));
         return c;
     }
 
-    private TextView section(String s) {
-        return text(s.toUpperCase(Locale.FRANCE), 12, CYAN, true);
+    private void line(LinearLayout c) {
+        if (c.getChildCount() == 0) return;
+        View v = new View(this);
+        v.setBackgroundColor(BORDER);
+        c.addView(v, new LinearLayout.LayoutParams(-1, dp(1)));
     }
 
-    private void switchRow(LinearLayout parent, String title, String sub, String key) {
-        switchRow(parent, title, sub, key, true);
+    private LinearLayout block(LinearLayout c) {
+        line(c);
+        LinearLayout b = vcol();
+        b.setPadding(0, dp(14), 0, dp(14));
+        c.addView(b);
+        return b;
     }
 
-    private void switchRow(LinearLayout parent, String title, String sub, String key, boolean def) {
+    private interface Pick { void at(int i); }
+
+    /** Choix parmi quelques valeurs, dans une même barre. */
+    private void segment(LinearLayout c, String name, String[] labels, TextView[] out, Pick pick) {
+        LinearLayout b = block(c);
+        b.addView(text(name, 16, INK, true));
+        LinearLayout s = hrow();
+        s.setPadding(dp(4), dp(4), dp(4), dp(4));
+        s.setBackground(round(FIELD, 16));
+        for (int i = 0; i < labels.length; i++) {
+            final int k = i;
+            TextView t = out[i] = text(labels[i], 14, MUTE, true);
+            t.setGravity(Gravity.CENTER);
+            t.setMaxLines(1);
+            t.setOnClickListener(v -> pick.at(k));
+            s.addView(t, new LinearLayout.LayoutParams(0, dp(44), 1));
+        }
+        b.addView(s, top(10));
+    }
+
+    private void paintOption(TextView o, boolean on) {
+        o.setBackground(on ? round(GREEN, 12) : null);
+        o.setTextColor(on ? GREEN_INK : Color.parseColor("#C3CCD5"));
+        o.setSelected(on);
+    }
+
+    /** Ligne avec interrupteur ; toute la ligne est touchable. Renvoie le texte d'explication. */
+    private TextView switchRow(LinearLayout parent, String title, String sub, String key, boolean def) {
+        line(parent);
         LinearLayout r = hrow();
+        r.setMinimumHeight(dp(72));
+        r.setPadding(0, dp(12), 0, dp(12));
         LinearLayout l = vcol();
-        l.addView(text(title, 14, Color.WHITE, true));
-        l.addView(text(sub, 11, MUTE, false));
+        l.setPadding(0, 0, dp(14), 0);
+        l.addView(text(title, 16, INK, true));
+        TextView st = text(sub, 14, MUTE, false);
+        l.addView(st);
         r.addView(l, new LinearLayout.LayoutParams(0, -2, 1));
         Switch sw = new Switch(this);
+        sw.setContentDescription(title);
+        sw.setShowText(false);
+        sw.setThumbDrawable(knob());
+        sw.setTrackDrawable(rail());
+        sw.setSwitchMinWidth(dp(56));
+        sw.setBackground(null);
         sw.setChecked(sp.getBoolean(key, def));
         sw.setOnCheckedChangeListener((b, on) -> {
             sp.edit().putBoolean(key, on).apply();
@@ -911,15 +681,89 @@ public class MainActivity extends Activity {
             }
         });
         r.addView(sw);
+        r.setOnClickListener(v -> sw.toggle());
         parent.addView(r);
+        return st;
     }
 
-    private TextView smallAction(String label, View.OnClickListener l) {
-        TextView b = text(label, 12, Color.parseColor("#67E8F9"), true);
-        b.setPadding(dp(14), dp(8), dp(14), dp(8));
-        b.setBackground(round(FIELD, 12, 1, BORDER));
+    private Drawable knob() {
+        StateListDrawable s = new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_checked}, dot(GREEN_INK));
+        s.addState(new int[0], dot(INK));
+        return s;
+    }
+
+    private Drawable dot(int color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(color);
+        g.setSize(dp(28), dp(28));
+        g.setStroke(dp(8), Color.TRANSPARENT); // marge autour du bouton (4 dp)
+        return g;
+    }
+
+    private Drawable rail() {
+        StateListDrawable s = new StateListDrawable();
+        GradientDrawable on = round(GREEN, 14), off = round(Color.parseColor("#3A444F"), 14);
+        on.setSize(dp(56), dp(28));
+        off.setSize(dp(56), dp(28));
+        s.addState(new int[]{android.R.attr.state_checked}, on);
+        s.addState(new int[0], off);
+        return s;
+    }
+
+    /** Ligne touchable : titre, valeur et chevron. */
+    private TextView row(LinearLayout parent, String name, TextView value, View.OnClickListener l) {
+        line(parent);
+        LinearLayout r = hrow();
+        r.setMinimumHeight(dp(60));
+        r.addView(text(name, 16, INK, true), new LinearLayout.LayoutParams(0, -2, 1));
+        value.setGravity(Gravity.END);
+        value.setMaxWidth(dp(150));
+        value.setMaxLines(2);
+        r.addView(value);
+        TextView arrow = text("›", 20, MUTE, false);
+        arrow.setPadding(dp(10), 0, 0, dp(2));
+        r.addView(arrow);
+        r.setOnClickListener(l);
+        parent.addView(r);
+        return arrow;
+    }
+
+    /** Ligne qui déplie son contenu au toucher. */
+    private LinearLayout fold(LinearLayout parent, String name, TextView value) {
+        LinearLayout in = vcol();
+        in.setPadding(0, 0, 0, dp(16));
+        in.setVisibility(View.GONE);
+        final TextView[] a = new TextView[1];
+        a[0] = row(parent, name, value, v -> {
+            boolean open = in.getVisibility() != View.VISIBLE;
+            in.setVisibility(open ? View.VISIBLE : View.GONE);
+            a[0].animate().rotation(open ? 90 : 0).setDuration(150).start();
+        });
+        parent.addView(in);
+        return in;
+    }
+
+    private TextView action(String label, int bg, int ink, View.OnClickListener l) {
+        TextView b = text(label, 14, ink, true);
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(dp(44));
+        b.setPadding(dp(16), 0, dp(16), 0);
+        b.setBackground(press(round(bg, 14), 14));
         b.setOnClickListener(l);
         return b;
+    }
+
+    /** Retour visuel au toucher. */
+    private Drawable press(Drawable bg, int radius) {
+        return new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), bg, round(Color.WHITE, radius));
+    }
+
+    private LinearLayout.LayoutParams top(int margin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(margin);
+        return lp;
     }
 
     private void setRes(String key) {
@@ -936,39 +780,10 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Carte de choix : icône, titre, précision. */
-    private LinearLayout option(String icon, String label, String sub, View.OnClickListener l) {
-        LinearLayout o = vcol();
-        o.setGravity(Gravity.CENTER);
-        o.setPadding(dp(6), dp(12), dp(6), dp(12));
-        TextView i = text(icon, 18, MUTE, true);
-        i.setGravity(Gravity.CENTER);
-        TextView t = text(label, 14, MUTE, true);
-        t.setGravity(Gravity.CENTER);
-        o.addView(i);
-        o.addView(t);
-        if (sub != null) {
-            TextView u = text(sub, 11, DIM, false);
-            u.setGravity(Gravity.CENTER);
-            o.addView(u);
-        }
-        o.setOnClickListener(l);
-        return o;
-    }
-
-    private void paintOption(LinearLayout o, boolean on) {
-        o.setBackground(on ? round(Color.parseColor("#1F06B6D4"), 16, 2, CYAN) : round(FIELD, 16, 1, BORDER));
-        ((TextView) o.getChildAt(0)).setTextColor(on ? CYAN : DIM);
-        ((TextView) o.getChildAt(1)).setTextColor(on ? Color.WHITE : MUTE);
-        if (o.getChildCount() > 2) ((TextView) o.getChildAt(2)).setTextColor(on ? Color.parseColor("#67E8F9") : DIM);
-    }
-
     private final Runnable scaleApply = () -> applyScale(Integer.parseInt(scaleTxt.getText().toString().replace(" %", "")));
 
-    /** −/+ : la reconnexion n'a lieu qu'une fois les appuis terminés. */
-    private void stepScale(int d) {
-        int cur = Integer.parseInt(scaleTxt.getText().toString().replace(" %", ""));
-        int n = Math.max(80, Math.min(160, cur + d));
+    /** La reconnexion n'a lieu qu'une fois le réglage posé. */
+    private void showScale(int n) {
         scaleTxt.setText(n + " %");
         h.removeCallbacks(scaleApply);
         h.postDelayed(scaleApply, 1200);
@@ -1029,15 +844,6 @@ public class MainActivity extends Activity {
         } else {
             toast(what);
         }
-    }
-
-    private TextView roundBtn(String label, View.OnClickListener l) {
-        TextView b = text(label, 20, CYAN, true);
-        b.setGravity(Gravity.CENTER);
-        b.setBackground(round(FIELD, 22, 1, Color.parseColor("#6606B6D4")));
-        b.setOnClickListener(l);
-        b.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
-        return b;
     }
 
     private void updateHistory() {
@@ -1193,8 +999,7 @@ public class MainActivity extends Activity {
 
     private void updateCarNames() {
         String n = sp.getString("car_name", "");
-        carName1.setText("🚗  " + (n.isEmpty() ? "Choisir le véhicule Bluetooth" : n + "  — changer"));
-        carName2.setText("Véhicule : " + (n.isEmpty() ? "non choisi (à choisir au-dessus)" : n));
+        carName.setText(n.isEmpty() ? "Choisir" : n);
     }
 
     // ------------------------------------------------------------------ autorisations
@@ -1226,27 +1031,25 @@ public class MainActivity extends Activity {
         updatePerms();
     }
 
+    private int permAll, permOk;
+
     private void permRow(String label, Boolean ok, View.OnClickListener l) {
-        if (perms.getChildCount() > 0) {
-            View sep = new View(this);
-            sep.setBackgroundColor(BORDER);
-            perms.addView(sep, new LinearLayout.LayoutParams(-1, 1));
-        }
+        line(perms);
+        if (ok != null) { permAll++; if (ok) permOk++; }
         LinearLayout r = hrow();
-        r.setPadding(0, dp(12), 0, dp(12));
-        r.addView(text(label, 14, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
-        r.addView(text(ok == null ? "↗" : (ok ? "✅" : "⚠️"), 16, ok == null ? CYAN : INK, false));
+        r.setMinimumHeight(dp(52));
+        r.addView(text(label, 15, INK, false), new LinearLayout.LayoutParams(0, -2, 1));
+        r.addView(text(ok == null ? "Ouvrir" : ok ? "Accordée" : "À accorder", 14, ok == null ? MUTE : ok ? GREEN : AMBER, true));
         r.setOnClickListener(l);
         perms.addView(r);
     }
 
-    /** Liste des autorisations (✅ accordée, ⚠️ à accorder : un appui ouvre la demande). */
+    /** Liste des autorisations : un appui ouvre la demande. */
     private void updatePerms() {
-        if (battState != null) battState.setText(batteryFree()
-                ? "CarXride n'est pas restreint ✓" : "Restreint : CarXride peut être coupé en route");
         updateHistory();
         if (perms == null) return;
         perms.removeAllViews();
+        permAll = permOk = 0;
         permRow("Microphone", granted(Manifest.permission.RECORD_AUDIO),
                 v -> askOrOpen(Manifest.permission.RECORD_AUDIO));
         permRow("Connexion Bluetooth", Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_CONNECT),
@@ -1268,6 +1071,8 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
             } catch (Exception e) { openAppSettings(getPackageName()); }
         });
+        permCount.setText(permOk + " sur " + permAll);
+        permCount.setTextColor(permOk == permAll ? MUTE : AMBER);
     }
 
     private boolean batteryFree() {
@@ -1492,73 +1297,66 @@ public class MainActivity extends Activity {
 
     private void refresh() {
         boolean run = PixebService.running, aa = PixebService.aaConnected, hot = PixebService.hotspotOn();
+        boolean seen = run && aa && PixebService.clients > 0; // la voiture affiche l'image
 
         // Serveur Android Auto : pas de vérification en arrière-plan (elle bloquait Android Auto).
         // L'état vient de la vraie liaison quand CarXride tourne ; sinon on garde le dernier état connu.
         serverUp = run ? (AaLink.serverUp || aa) : AaLink.serverUp;
-
-        paintTile(hotBox, hotIcon, hotDot, hotSub, hot, "Actif", "Coupé");
         boolean stuck = run && AaLink.stuck();
-        paintTile(aaBox, aaIcon, aaDot, aaSub, serverUp && !stuck,
-                run ? (AaLink.transport.isEmpty() ? "Connecté" : "Connecté (" + AaLink.transport + ")") : "Prêt (dernier état)",
-                stuck ? "Bloqué : touche pour relancer" : run ? "En attente" : "Vérifié au démarrage");
+        // Un autre VPN empêche l'adresse fixe (on laisse à CarXride le temps de poser la sienne)
+        boolean other = sp.getBoolean("vpn", true) && (!run || PixebService.sessionMs > 20000) && PixebVpn.otherVpn(this);
 
-        // Nom fixe dès que l'option est active (le VPN démarre avec CarXride)
-        carAddr.setText(PixebService.webUrl(this).substring(8));
-        boolean other = PixebVpn.otherVpn(this);
-        addrLabel.setText("ADRESSE DANS LE NAVIGATEUR");
-        addrLabel.setTextColor(DIM);
-        vpnState.setText(PixebVpn.up ? "● " + PixebVpn.state
-                : other ? "● Un autre VPN est actif (AdGuard…) : coupe-le, la voiture ne pourra pas joindre le téléphone."
-                : run ? "● " + PixebVpn.state : "● Inactif (démarre avec CarXride)");
-        vpnState.setTextColor(PixebVpn.up ? GREEN_T : other ? Color.parseColor("#FBBF24") : MUTE);
+        link(0, hot || seen ? RingView.OK : RingView.TODO, hot || seen ? "Actif" : "Éteint");
+        link(1, run && aa ? RingView.OK : stuck ? RingView.TODO : RingView.OFF,
+                run && aa ? "Connecté" : stuck ? "Bloqué" : "En attente");
+        link(2, seen ? RingView.OK : run && aa ? RingView.TODO : RingView.OFF,
+                seen ? "Page ouverte" : run && aa ? "À ouvrir" : "En attente");
+        carView.setState(run && aa ? (seen ? 3 : 2) : (run || hot) ? 1 : 0);
 
-        carView.setState(run && aa ? (PixebService.clients > 0 ? 3 : 2) : (run || (hot && serverUp)) ? 1 : 0);
+        tetherFirst = !hot && !seen;
+        String t, s;
+        if (seen) { t = "Connecté"; s = "Android Auto s'affiche dans la voiture"; }
+        else if (!hot) { t = "Allume le partage"; s = "La voiture en a besoin pour joindre le téléphone"; }
+        else if (other) { t = "Coupe l'autre VPN"; s = "AdGuard ou un autre VPN empêche la voiture de joindre le téléphone"; }
+        else if (!run) { t = "Prêt à démarrer"; s = "Le partage de connexion est allumé"; }
+        else if (stuck) { t = "Android Auto bloqué"; s = AaLink.STUCK; }
+        else if (!aa) { t = "Connexion…"; s = PixebService.aaStatus.isEmpty() ? "Android Auto démarre" : PixebService.aaStatus; }
+        else { t = "Presque prêt"; s = "Ouvre l'adresse ci-dessous dans la voiture"; }
+        set(homeTitle, t);
+        set(homeSub, s);
 
-        int pillColor;
-        String pillLabel;
-        if (!run) {
-            boolean ready = hot;
-            carCard.setBackground(round(CARD, 26, 1, ready ? Color.parseColor("#7306B6D4") : BORDER));
-            carPill.setBackground(ready ? gradient(18) : round(Color.parseColor("#1E293B"), 18, 1, Color.parseColor("#334155")));
-            carTitle.setText(ready ? "▶  Connecter" : "Hors connexion");
-            carTitle.setTextColor(ready ? Color.WHITE : Color.parseColor("#CBD5E1"));
-            carSub.setText(ready ? "Appuie ici pour démarrer CarXride"
-                    : "Active le partage de connexion (tuile de gauche)");
-            pillColor = ready ? CYAN : RED;
-            pillLabel = ready ? "Prêt" : "Hors ligne";
-        } else if (!aa) {
-            carCard.setBackground(round(CARD, 26, 1, Color.parseColor("#993B82F6")));
-            carPill.setBackground(round(Color.parseColor("#403B82F6"), 18, 1, Color.parseColor("#663B82F6")));
-            carTitle.setText("Connexion…");
-            carTitle.setTextColor(Color.parseColor("#A5F3FC"));
-            carSub.setText(stuck ? AaLink.STUCK : PixebService.aaStatus.isEmpty() ? "Appuie pour arrêter" : PixebService.aaStatus);
-            pillColor = Color.parseColor("#FBBF24");
-            pillLabel = "Connexion";
-        } else {
-            carCard.setBackground(round(CARD, 26, 2, BLUE));
-            carPill.setBackground(round(Color.parseColor("#3310B981"), 18, 1, Color.parseColor("#8010B981")));
-            carTitle.setText("■  Connecté");
-            carTitle.setTextColor(GREEN_T);
-            carSub.setText(PixebService.clients > 0 ? "Android Auto est affiché • appuie pour arrêter"
-                    : "Ouvre l'adresse ci-dessus dans le navigateur de la voiture");
-            pillColor = GREEN;
-            pillLabel = "Connecté";
+        String b = tetherFirst ? "Allumer le partage" : run ? "Arrêter" : "Démarrer";
+        if (!b.contentEquals(mainBtn.getText())) {
+            mainBtn.setText(b);
+            int bg = tetherFirst ? AMBER : run ? Color.parseColor("#2A323B") : GREEN;
+            mainBtn.setTextColor(tetherFirst ? Color.parseColor("#2B1800") : run ? INK : GREEN_INK);
+            mainBtn.setBackground(press(round(bg, 20), 20));
         }
-        pillDot.setTextColor(pillColor);
-        pillText.setText(pillLabel);
+
+        vpnState.setText(!sp.getBoolean("vpn", true) ? "Désactivée : la voiture ne pourra pas joindre le téléphone"
+                : PixebVpn.up ? "Active : " + PixebVpn.VIP
+                : other ? "Un autre VPN est actif : coupe-le" : run ? "VPN local : " + PixebVpn.state : "VPN local, à laisser activé");
+        vpnState.setTextColor(PixebVpn.up ? GREEN : other || !sp.getBoolean("vpn", true) ? AMBER : MUTE);
 
         long total = run ? PixebService.totalMs : sp.getLong("total_ms", PixebService.totalMs);
-        sessionTime.setText("⏱  Session : " + dur(PixebService.sessionMs));
-        sessSet.setText("Session en cours : " + dur(PixebService.sessionMs));
+        set(sessionTime, run ? dur(PixebService.sessionMs) : "Hors ligne");
+        sessSet.setText("Session en cours : " + (run ? dur(PixebService.sessionMs) : "aucune"));
         totalSet.setText("Depuis la première utilisation : " + dur(total));
-        String code = PixebService.accessCode(this);
-        codeTxt.setText(code.isEmpty() ? "Désactivé : tout appareil du partage de connexion peut ouvrir la page."
-                : "Code actuel : " + code + "\nAdresse : " + PixebService.webUrl(this));
+        totalShort.setText(duration(total));
 
-        noticeUrl.setText(PixebService.webUrl(this));
         String ip = firstIp();
-        noticeOther.setText(ip.isEmpty() ? "" : "Sur un ordinateur du partage : " + PixebService.fullUrl(this, ip));
+        noticeOther.setVisibility(ip.isEmpty() ? View.GONE : View.VISIBLE);
+        noticeOther.setText("Sur un ordinateur du partage : " + PixebService.fullUrl(this, ip));
+    }
+
+    private void link(int i, int color, String label) {
+        ring.setArc(i, color);
+        set(linkState[i], label);
+        linkState[i].setTextColor(color == RingView.OFF ? MUTE : color);
+    }
+
+    private static void set(TextView v, String s) {
+        if (!s.contentEquals(v.getText())) v.setText(s);
     }
 
     /** Première adresse IPv4 locale (partage de connexion en priorité), avec le port. */
@@ -1609,28 +1407,22 @@ public class MainActivity extends Activity {
         t.setText(s);
         t.setTextSize(size);
         t.setTextColor(color);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         return t;
     }
 
-    private GradientDrawable round(int color, int radius, int stroke, int strokeColor) {
+    /** Titre, dans la police de CarXride. */
+    private TextView title(String s, int size) {
+        TextView t = text(s, size, INK, false);
+        t.setTypeface(titleFont);
+        return t;
+    }
+
+    private GradientDrawable round(int color, int radius) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
         g.setCornerRadius(dp(radius));
-        if (stroke > 0) g.setStroke(Math.max(1, dp(stroke) / 2 + 1), strokeColor);
         return g;
-    }
-
-    /** Dégradé de l'icône : cyan → bleu → indigo. */
-    private GradientDrawable gradient(int radius) {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.parseColor("#06B6D4"), BLUE, INDIGO});
-        g.setCornerRadius(dp(radius));
-        return g;
-    }
-
-    private static int alpha(int c, int a) {
-        return (c & 0x00FFFFFF) | (a << 24);
     }
 
     private int dp(int v) {
