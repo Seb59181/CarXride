@@ -230,12 +230,24 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        h.removeCallbacksAndMessages(null);
+        // Seulement l'affichage : un réglage ou une reconnexion en attente doit aller au bout, même si on quitte l'écran
+        h.removeCallbacks(ticker);
+        h.removeCallbacks(hideSelf);
     }
+
+    @Override
+    protected void onDestroy() {
+        h.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+
+    private final Runnable ticker = this::tick;
+    private final Runnable hideSelf = () -> moveTaskToBack(true);
 
     private void tick() {
         refresh();
-        h.postDelayed(this::tick, 1500);
+        h.removeCallbacks(ticker);
+        h.postDelayed(ticker, 1500);
     }
 
     /** Ouverture automatique (Bluetooth de la voiture) : démarre CarXride puis repasse en arrière-plan. */
@@ -258,7 +270,7 @@ public class MainActivity extends Activity {
         if (i == null || !i.getBooleanExtra("auto", false)) return;
         i.removeExtra("auto");
         start();
-        h.postDelayed(() -> moveTaskToBack(true), 1500);
+        h.postDelayed(hideSelf, 1500);
     }
 
     @Override
@@ -302,6 +314,7 @@ public class MainActivity extends Activity {
             it.setGravity(Gravity.CENTER);
             it.addView(navIcons[i] = new NavIcon(this, i), new LinearLayout.LayoutParams(dp(24), dp(24)));
             TextView lb = navLabels[i] = text(labels[i], 13, MUTE, true);
+            lb.setGravity(Gravity.CENTER);
             lb.setPadding(0, dp(4), 0, 0);
             it.addView(lb);
             it.setBackground(press(null, 0));
@@ -1196,7 +1209,12 @@ public class MainActivity extends Activity {
                 try { startActivityForResult(i, 8); } catch (Exception e) { AaLink.log("VPN : " + e.getMessage()); }
             }
         }
-        startForegroundService(new Intent(this, PixebService.class));
+        try {
+            startForegroundService(new Intent(this, PixebService.class));
+        } catch (Exception e) { // Android peut refuser un démarrage quand l'écran est déjà quitté
+            AaLink.log("démarrage refusé : " + e.getMessage());
+            toast("Rouvre CarXride pour le redémarrer");
+        }
     }
 
     /** Demande à Android l'accord pour l'adresse fixe (nécessaire après qu'un autre VPN a pris la place). */
@@ -1304,7 +1322,7 @@ public class MainActivity extends Activity {
         serverUp = run ? (AaLink.serverUp || aa) : AaLink.serverUp;
         boolean stuck = run && AaLink.stuck();
         // Un autre VPN empêche l'adresse fixe (on laisse à CarXride le temps de poser la sienne)
-        boolean other = sp.getBoolean("vpn", true) && (!run || PixebService.sessionMs > 20000) && PixebVpn.otherVpn(this);
+        boolean other = sp.getBoolean("vpn", true) && (!run || System.currentTimeMillis() - PixebService.sessionStart > 20000) && PixebVpn.otherVpn(this);
 
         link(0, hot || seen ? RingView.OK : RingView.TODO, hot || seen ? "Actif" : "Éteint");
         link(1, run && aa ? RingView.OK : stuck ? RingView.TODO : RingView.OFF,
